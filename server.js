@@ -217,6 +217,124 @@ function cleanupPlayerLinkCable(room, player, reason = 'partner_disconnected') {
   return changed;
 }
 
+function createInitialLink4State(maxPlayers = 4) {
+  return {
+    active: false,
+    sessionId: '',
+    hostPlayerId: '',
+    romTitle: '',
+    maxPlayers: Math.max(2, Math.min(4, Number(maxPlayers) || 2)),
+    readyPlayerIds: [],
+    slots: []
+  };
+}
+
+function ensureRoomLink4(room) {
+  const cap = Math.max(2, Math.min(4, room.formatMeta?.maxPlayers || 2));
+  if (!room.link4) {
+    room.link4 = createInitialLink4State(cap);
+  } else {
+    room.link4.maxPlayers = cap;
+  }
+  if (!room._link4PendingSaves) {
+    room._link4PendingSaves = {};
+  }
+  return room.link4;
+}
+
+function cleanupPlayerLink4(room, player, reason = 'partner_disconnected') {
+  if (!room || !player || !room.link4) return false;
+  const l4 = room.link4;
+  let changed = false;
+
+  if (room._link4PendingSaves && room._link4PendingSaves[player.id]) {
+    delete room._link4PendingSaves[player.id];
+  }
+
+  if (Array.isArray(l4.readyPlayerIds) && l4.readyPlayerIds.includes(player.id)) {
+    l4.readyPlayerIds = l4.readyPlayerIds.filter((id) => id !== player.id);
+    changed = true;
+  }
+
+  if (!l4.active) return changed;
+
+  if (l4.hostPlayerId === player.id) {
+    const oldSessionId = l4.sessionId;
+    const prevSlots = Array.isArray(l4.slots) ? [...l4.slots] : [];
+    l4.active = false;
+    l4.sessionId = '';
+    l4.hostPlayerId = '';
+    l4.romTitle = '';
+    l4.readyPlayerIds = [];
+    l4.slots = [];
+    room._link4PendingSaves = {};
+
+    for (const s of prevSlots) {
+      if (s.playerId === player.id) continue;
+      const peer = room.players.find((p) => p.id === s.playerId && p.ws && p.ws.readyState === 1);
+      if (peer) {
+        sendJson(peer.ws, {
+          type: 'LINK4_SESSION_ENDED',
+          sessionId: oldSessionId,
+          reason,
+          byPlayerId: player.id,
+          byPlayerName: player.name
+        });
+      }
+    }
+    addAudit(
+      room,
+      'INFO',
+      reason === 'stopped'
+        ? `${player.name} encerrou a sessão Cabo Link 4P.`
+        : `Sessão Cabo Link 4P encerrada porque o host ${player.name} desconectou.`
+    );
+    return true;
+  }
+
+  const slotIdx = Array.isArray(l4.slots) ? l4.slots.findIndex((s) => s.playerId === player.id) : -1;
+  if (slotIdx >= 0) {
+    const removed = l4.slots[slotIdx];
+    l4.slots = l4.slots.filter((s) => s.playerId !== player.id);
+    const hostPeer = room.players.find((p) => p.id === l4.hostPlayerId && p.ws && p.ws.readyState === 1);
+    if (hostPeer) {
+      sendJson(hostPeer.ws, {
+        type: 'LINK4_GUEST_LEFT',
+        sessionId: l4.sessionId,
+        slot: removed.slot,
+        playerId: player.id,
+        playerName: player.name,
+        reason
+      });
+    }
+    addAudit(room, 'INFO', `${player.name} (P${removed.slot}) saiu da sessão Cabo Link.`);
+
+    // Se sobrou apenas o Host (1 jogador), encerra a sessão de forma limpa
+    if (l4.slots.length < 2) {
+      const oldSessionId = l4.sessionId;
+      l4.active = false;
+      l4.sessionId = '';
+      l4.hostPlayerId = '';
+      l4.romTitle = '';
+      l4.readyPlayerIds = [];
+      l4.slots = [];
+      room._link4PendingSaves = {};
+      if (hostPeer) {
+        sendJson(hostPeer.ws, {
+          type: 'LINK4_SESSION_ENDED',
+          sessionId: oldSessionId,
+          reason: 'no_guests_left',
+          byPlayerId: player.id,
+          byPlayerName: player.name
+        });
+      }
+    }
+    changed = true;
+  }
+
+  return changed;
+}
+
 function createInitialStoryCoopState(hostPlayerId = '', consoleType = 'gba') {
   const isNds = consoleType === 'nds';
   return {
@@ -345,6 +463,7 @@ const pendingPersistTimers = new Map();
 const dbRepo = process.env.DATABASE_URL ? createRepository() : null;
 let cachedWasmAvailable = null;
 let cachedNdsCoreAvailable = null;
+let cachedLink4CoreAvailable = null;
 
 function checkWasmCoreAvailable() {
   if (cachedWasmAvailable !== null) return cachedWasmAvailable;
@@ -362,6 +481,15 @@ function checkNdsCoreAvailable() {
     fs.existsSync(path.join(vendorDir, 'desmume-core.js')) &&
     fs.existsSync(path.join(vendorDir, 'desmond.wasm'));
   return cachedNdsCoreAvailable;
+}
+
+function checkLink4CoreAvailable() {
+  if (cachedLink4CoreAvailable !== null) return cachedLink4CoreAvailable;
+  const vendorDir = path.join(PUBLIC_DIR, 'vendor', 'mgba');
+  cachedLink4CoreAvailable =
+    fs.existsSync(path.join(vendorDir, 'mgba-link4.js')) &&
+    fs.existsSync(path.join(vendorDir, 'mgba-link4.wasm'));
+  return cachedLink4CoreAvailable;
 }
 
 function scheduleRoomPersist(room) {
@@ -502,12 +630,14 @@ const server = http.createServer((req, res) => {
   if (pathname === '/api/health' || pathname === '/health') {
     const wasmCoreAvailable = checkWasmCoreAvailable();
     const ndsCoreAvailable = checkNdsCoreAvailable();
+    const link4CoreAvailable = checkLink4CoreAvailable();
     res.writeHead(200, { 'Content-Type': 'application/json; charset=utf-8' });
     res.end(
       JSON.stringify({
         ok: true,
         wasmCoreAvailable,
         ndsCoreAvailable,
+        link4CoreAvailable,
         timestamp: new Date().toISOString()
       })
     );
@@ -819,6 +949,13 @@ function serializeRoom(room) {
             maxLinkPlayers: 2
           }
         : null,
+    link4:
+      isCoop && (room.console || (NDS_GAME_VERSIONS.has(room.gameVersion) ? 'nds' : 'gba')) === 'gba'
+        ? {
+            ...(room.link4 || createInitialLink4State(Math.min(4, room.formatMeta?.maxPlayers || 2))),
+            maxPlayers: Math.max(2, Math.min(4, room.formatMeta?.maxPlayers || 2))
+          }
+        : null,
     players: room.players.map((p) => {
       const base = {
         id: p.id,
@@ -978,6 +1115,7 @@ wss.on('connection', (ws) => {
         currentPlayer.romTitle = null;
         if (rooms.has(currentRoom.id)) {
           cleanupPlayerLinkCable(currentRoom, currentPlayer, 'partner_disconnected');
+          cleanupPlayerLink4(currentRoom, currentPlayer, 'partner_disconnected');
           const leftPayload = JSON.stringify({
             type: 'PARTNER_LEFT',
             playerId: currentPlayer.id
@@ -1868,6 +2006,291 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    // ==================== CABO LINK 4P (HOST-BROWSER mGBA 0.11.0 WASM + WEBRTC) ====================
+
+    if (msg.type === 'LINK4_READY') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      const l4 = ensureRoomLink4(room);
+
+      if (msg.ready === false) {
+        if (room._link4PendingSaves[player.id]) {
+          delete room._link4PendingSaves[player.id];
+        }
+        l4.readyPlayerIds = (l4.readyPlayerIds || []).filter((id) => id !== player.id);
+        broadcastRoom(room, { kind: 'LINK4_UPDATED' });
+        return;
+      }
+
+      if (l4.active) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'LINK4_BUSY',
+          message: 'Já existe uma sessão Cabo Link 4P ativa nesta sala.'
+        });
+        return;
+      }
+
+      const rawSave = typeof msg.saveBase64 === 'string' ? msg.saveBase64 : '';
+      if (rawSave.length > MAX_LINK_SAVE_BASE64_BYTES) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'LINK4_SAVE_TOO_LARGE',
+          message: 'O save enviado excede o tamanho suportado para o Cabo Link 4P.'
+        });
+        return;
+      }
+
+      const romTitle = String(msg.romTitle || player.romTitle || '').trim().slice(0, 48);
+      room._link4PendingSaves[player.id] = {
+        saveBase64: rawSave,
+        romTitle,
+        hasRom: Boolean(msg.hasRom || player.romHash)
+      };
+
+      const connectedIds = new Set(room.players.filter((p) => p.connected && p.ws && p.ws.readyState === 1).map((p) => p.id));
+      const nextReady = (l4.readyPlayerIds || []).filter((id) => connectedIds.has(id) && id !== player.id);
+      if (nextReady.length >= l4.maxPlayers) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'LINK4_FULL',
+          message: `O Cabo Link já atingiu o limite de ${l4.maxPlayers} jogadores prontos.`
+        });
+        return;
+      }
+      nextReady.push(player.id);
+      l4.readyPlayerIds = nextReady;
+      broadcastRoom(room, { kind: 'LINK4_UPDATED' });
+      return;
+    }
+
+    if (msg.type === 'LINK4_START') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      if (!player.isHost) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'HOST_ONLY',
+          message: 'Apenas o host da sala pode iniciar o Cabo Link 4P.'
+        });
+        return;
+      }
+      const l4 = ensureRoomLink4(room);
+      if (l4.active) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'LINK4_BUSY',
+          message: 'A sessão Cabo Link 4P já está em andamento.'
+        });
+        return;
+      }
+
+      const hostSave = typeof msg.saveBase64 === 'string' ? msg.saveBase64 : (room._link4PendingSaves[player.id]?.saveBase64 || '');
+      if (hostSave.length > MAX_LINK_SAVE_BASE64_BYTES) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'LINK4_SAVE_TOO_LARGE',
+          message: 'O save do host excede o tamanho suportado.'
+        });
+        return;
+      }
+
+      const romTitle = String(msg.romTitle || player.romTitle || room._link4PendingSaves[player.id]?.romTitle || 'Pokémon Quetzal').trim().slice(0, 48);
+
+      // Coleta convidados prontos (ou conectados selecionados) até maxPlayers (2..4)
+      const connectedPeers = room.players.filter((p) => p.id !== player.id && p.connected && p.ws && p.ws.readyState === 1);
+      const readyGuestIds = (l4.readyPlayerIds || []).filter((id) => id !== player.id);
+      let guestPeers = readyGuestIds
+        .map((id) => connectedPeers.find((p) => p.id === id))
+        .filter(Boolean);
+
+      // Se o host clicou iniciar com convidados online que ainda não clicaram "Pronto", permite puxá-los se explicitado
+      if (guestPeers.length === 0 && msg.includeAllConnected && connectedPeers.length > 0) {
+        guestPeers = connectedPeers;
+      }
+
+      guestPeers = guestPeers.slice(0, Math.max(1, l4.maxPlayers - 1));
+      if (guestPeers.length < 1) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'LINK4_NEED_PLAYERS',
+          message: 'Aguarde pelo menos 1 jogador entrar na sala (e ficar pronto) para ligar o Cabo Link.'
+        });
+        return;
+      }
+
+      const sessionId = `lnk4-${crypto.randomBytes(6).toString('hex')}`;
+      const slots = [
+        { slot: 1, playerId: player.id, playerName: player.name, isHost: true },
+        ...guestPeers.map((g, idx) => ({
+          slot: idx + 2,
+          playerId: g.id,
+          playerName: g.name,
+          isHost: false
+        }))
+      ];
+
+      l4.active = true;
+      l4.sessionId = sessionId;
+      l4.hostPlayerId = player.id;
+      l4.romTitle = romTitle;
+      l4.readyPlayerIds = slots.map((s) => s.playerId);
+      l4.slots = slots;
+
+      const hostSlotsPayload = slots.map((s) => ({
+        slot: s.slot,
+        playerId: s.playerId,
+        playerName: s.playerName,
+        isHost: s.isHost,
+        saveBase64: s.isHost
+          ? hostSave
+          : (room._link4PendingSaves[s.playerId]?.saveBase64 || '')
+      }));
+
+      sendJson(player.ws, {
+        type: 'LINK4_HOST_START',
+        sessionId,
+        romTitle,
+        playerCount: slots.length,
+        slots: hostSlotsPayload
+      });
+
+      for (const s of slots) {
+        if (s.isHost) continue;
+        const guestPeer = room.players.find((p) => p.id === s.playerId && p.ws && p.ws.readyState === 1);
+        if (guestPeer) {
+          sendJson(guestPeer.ws, {
+            type: 'LINK4_GUEST_JOINED',
+            sessionId,
+            yourSlot: s.slot,
+            hostPlayerId: player.id,
+            hostName: player.name,
+            romTitle,
+            playerCount: slots.length,
+            slots
+          });
+        }
+      }
+
+      room._link4PendingSaves = {};
+      addAudit(
+        room,
+        'LINK',
+        `Cabo Link 4P iniciado (${slots.length} jogadores): ${slots.map((s) => `${s.playerName} (P${s.slot})`).join(', ')}.`
+      );
+      broadcastRoom(room, { kind: 'LINK4_STARTED', sessionId });
+      return;
+    }
+
+    if (msg.type === 'LINK4_RTC_OFFER' || msg.type === 'LINK4_RTC_ANSWER' || msg.type === 'LINK4_RTC_ICE') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      const l4 = room.link4;
+      if (!l4 || !l4.active) return;
+      if (msg.sessionId && l4.sessionId && msg.sessionId !== l4.sessionId) return;
+
+      const targetId = String(msg.toPlayerId || msg.targetPlayerId || '').trim().slice(0, 40);
+      if (!targetId || targetId === player.id) return;
+      const senderInSession = l4.slots.some((s) => s.playerId === player.id);
+      const targetInSession = l4.slots.some((s) => s.playerId === targetId);
+      if (!senderInSession || !targetInSession) return;
+
+      const targetPeer = room.players.find((p) => p.id === targetId && p.ws && p.ws.readyState === 1);
+      if (!targetPeer) return;
+
+      const relay = {
+        type: msg.type,
+        sessionId: l4.sessionId,
+        fromPlayerId: player.id,
+        fromPlayerName: player.name
+      };
+      if (msg.type === 'LINK4_RTC_ICE') {
+        relay.candidate = msg.candidate || null;
+      } else {
+        relay.sdp = msg.sdp || null;
+      }
+      sendJson(targetPeer.ws, relay);
+      return;
+    }
+
+    if (msg.type === 'LINK4_GUEST_INPUT') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      const l4 = room.link4;
+      if (!l4 || !l4.active) return;
+      if (msg.sessionId && l4.sessionId && msg.sessionId !== l4.sessionId) return;
+
+      const mySlot = l4.slots.find((s) => s.playerId === player.id && !s.isHost);
+      if (!mySlot) return;
+
+      const keymask = Number(msg.keymask) & 0x3ff;
+      const seq = (Number(msg.seq) || 0) & 0xffff;
+      const hostPeer = room.players.find((p) => p.id === l4.hostPlayerId && p.ws && p.ws.readyState === 1);
+      if (hostPeer) {
+        sendJson(hostPeer.ws, {
+          type: 'LINK4_REMOTE_INPUT',
+          sessionId: l4.sessionId,
+          slot: mySlot.slot,
+          fromPlayerId: player.id,
+          keymask,
+          seq
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'LINK4_WS_FRAME') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      const l4 = room.link4;
+      if (!l4 || !l4.active || l4.hostPlayerId !== player.id) return;
+      if (msg.sessionId && l4.sessionId && msg.sessionId !== l4.sessionId) return;
+
+      const targetId = String(msg.toPlayerId || msg.targetPlayerId || '').trim().slice(0, 40);
+      const frame = typeof msg.frame === 'string' ? msg.frame : '';
+      if (!targetId || !frame.startsWith('data:image/') || frame.length > MAX_COOP_FRAME_BYTES) return;
+
+      const slotEntry = l4.slots.find((s) => s.playerId === targetId && !s.isHost);
+      if (!slotEntry) return;
+      const guestPeer = room.players.find((p) => p.id === targetId && p.ws && p.ws.readyState === 1);
+      if (guestPeer) {
+        sendJson(guestPeer.ws, {
+          type: 'LINK4_FRAME',
+          sessionId: l4.sessionId,
+          slot: slotEntry.slot,
+          frame
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'LINK4_SAVE_SYNC') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      const l4 = room.link4;
+      if (!l4 || !l4.active || l4.hostPlayerId !== player.id) return;
+      if (msg.sessionId && l4.sessionId && msg.sessionId !== l4.sessionId) return;
+
+      const targetId = String(msg.toPlayerId || msg.targetPlayerId || '').trim().slice(0, 40);
+      const saveBase64 = typeof msg.saveBase64 === 'string' ? msg.saveBase64 : '';
+      if (!targetId || !saveBase64 || saveBase64.length > MAX_LINK_SAVE_BASE64_BYTES) return;
+
+      const slotEntry = l4.slots.find((s) => s.playerId === targetId && !s.isHost);
+      if (!slotEntry) return;
+      const guestPeer = room.players.find((p) => p.id === targetId && p.ws && p.ws.readyState === 1);
+      if (guestPeer) {
+        sendJson(guestPeer.ws, {
+          type: 'LINK4_SAVE_RECEIVED',
+          sessionId: l4.sessionId,
+          slot: slotEntry.slot,
+          saveBase64
+        });
+      }
+      return;
+    }
+
+    if (msg.type === 'LINK4_STOP') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      ensureRoomLink4(room);
+      cleanupPlayerLink4(room, player, 'stopped');
+      broadcastRoom(room, { kind: 'LINK4_UPDATED' });
+      return;
+    }
+
     if (msg.type === 'COOP_STREAM_FRAME') {
       if (!isStoryCoopRoom(room) || room.console !== 'nds' || !player.isHost) return;
       if (!room.storyCoop) room.storyCoop = createInitialStoryCoopState(player.id, 'nds');
@@ -2372,6 +2795,7 @@ wss.on('connection', (ws) => {
       }
       if (isCoopRoom(currentRoom) && currentRoom.console === 'gba') {
         cleanupPlayerLinkCable(currentRoom, currentPlayer, 'partner_disconnected');
+        cleanupPlayerLink4(currentRoom, currentPlayer, 'partner_disconnected');
       }
       broadcastRoom(currentRoom);
     }

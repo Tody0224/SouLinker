@@ -2984,9 +2984,10 @@ select option {
   border-color: rgba(56, 200, 232, 0.72);
 }
 
-.story-coop-arm-btn.is-armed {
-  background: rgba(16, 185, 129, 0.24);
-  border-color: rgba(52, 211, 153, 0.68);
+.story-coop-arm-btn.is-armed,
+.story-coop-arm-btn.is-ready {
+  background: rgba(34, 227, 180, 0.2);
+  border-color: rgba(34, 227, 180, 0.68);
   color: #d1fae5;
 }
 
@@ -3000,6 +3001,17 @@ select option {
 .story-coop-arm-btn:disabled {
   opacity: 0.5;
   cursor: default;
+}
+
+.story-coop-actions-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.story-coop-actions-row .btn-xs {
+  width: 100%;
+  justify-content: center;
 }
 
 .story-coop-squad-preview {

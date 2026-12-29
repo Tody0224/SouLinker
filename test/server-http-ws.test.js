@@ -1032,3 +1032,136 @@ test('WebSocket GBA Co-op 4P (coop4): supports 4 players in room, exposes 2P lin
   }
 });
 
+test('HTTP + WebSocket GBA Link4 2-4P: serves mgba-link4.wasm, zero-ROM guests join 4P host, relays WebRTC/WS/saves, runtime detach keeps remaining players live', async () => {
+  const healthRes = await fetch(`${baseUrl}/api/health`);
+  assert.equal(healthRes.status, 200);
+  const health = await healthRes.json();
+  assert.equal(health.link4CoreAvailable, true);
+
+  const wasmRes = await fetch(`${baseUrl}/vendor/mgba/mgba-link4.wasm`);
+  assert.equal(wasmRes.status, 200);
+  assert.equal(wasmRes.headers.get('cross-origin-embedder-policy'), 'require-corp');
+  const wasmBuf = await wasmRes.arrayBuffer();
+  assert.ok(wasmBuf.byteLength > 100_000, 'mgba-link4.wasm deve estar compilado e íntegro');
+
+  const p1 = await connectWs();
+  const p2 = await connectWs();
+  const p3 = await connectWs();
+  const p4 = await connectWs();
+  try {
+    p1.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'l4-p1',
+      playerName: 'HostAsh',
+      console: 'gba',
+      format: 'coop4',
+      gameVersion: 'emerald',
+      rules: {}
+    });
+    const created = await p1.nextMessage((m) => m.type === 'ROOM_STATE');
+    const code = created.room.roomCode;
+    assert.equal(created.room.link4.maxPlayers, 4);
+    assert.equal(created.room.link4.active, false);
+
+    // 3 convidados entram SEM carregar ROM nenhuma
+    for (const [sock, id, name] of [
+      [p2, 'l4-p2', 'Misty'],
+      [p3, 'l4-p3', 'Brock'],
+      [p4, 'l4-p4', 'May']
+    ]) {
+      sock.sendJson({ type: 'JOIN_ROOM', mode: 'join', playerId: id, playerName: name, roomId: code });
+      await sock.nextMessage((m) => m.type === 'ROOM_STATE');
+    }
+
+    // Convidado não pode iniciar LINK4_START (apenas o Host)
+    p2.sendJson({ type: 'LINK4_START', romTitle: 'Quetzal' });
+    const hostOnlyErr = await p2.nextMessage((m) => m.type === 'ERROR');
+    assert.equal(hostOnlyErr.code, 'HOST_ONLY');
+
+    // Convidados marcam Pronto SEM ROM (com saves opcionais)
+    p2.sendJson({ type: 'LINK4_READY', ready: true, saveBase64: 'U0FWRV9QMg==' });
+    p3.sendJson({ type: 'LINK4_READY', ready: true, saveBase64: 'U0FWRV9QMw==' });
+    p4.sendJson({ type: 'LINK4_READY', ready: true, saveBase64: '' });
+    await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.link4?.readyPlayerIds?.length === 3
+    );
+
+    // Host inicia a sessão Cabo Link 4P
+    p1.sendJson({
+      type: 'LINK4_START',
+      romTitle: 'Pokémon Quetzal',
+      saveBase64: 'U0FWRV9QMQ=='
+    });
+
+    const hostStart = await p1.nextMessage((m) => m.type === 'LINK4_HOST_START');
+    const g2Join = await p2.nextMessage((m) => m.type === 'LINK4_GUEST_JOINED');
+    const g3Join = await p3.nextMessage((m) => m.type === 'LINK4_GUEST_JOINED');
+    const g4Join = await p4.nextMessage((m) => m.type === 'LINK4_GUEST_JOINED');
+
+    assert.equal(hostStart.playerCount, 4);
+    assert.equal(hostStart.slots.length, 4);
+    assert.equal(hostStart.slots[0].saveBase64, 'U0FWRV9QMQ==');
+    assert.equal(hostStart.slots[1].saveBase64, 'U0FWRV9QMg==');
+    assert.equal(hostStart.slots[2].saveBase64, 'U0FWRV9QMw==');
+    assert.equal(g2Join.yourSlot, 2);
+    assert.equal(g3Join.yourSlot, 3);
+    assert.equal(g4Join.yourSlot, 4);
+
+    // Sinalização WebRTC 1-para-1 (OFFER -> ANSWER -> ICE)
+    p1.sendJson({ type: 'LINK4_RTC_OFFER', toPlayerId: 'l4-p2', sdp: { type: 'offer', sdp: 'v=0-p2' } });
+    const offerOnP2 = await p2.nextMessage((m) => m.type === 'LINK4_RTC_OFFER');
+    assert.equal(offerOnP2.fromPlayerId, 'l4-p1');
+    assert.equal(offerOnP2.sdp.sdp, 'v=0-p2');
+
+    p2.sendJson({ type: 'LINK4_RTC_ANSWER', toPlayerId: 'l4-p1', sdp: { type: 'answer', sdp: 'v=0-ans-p2' } });
+    const ansOnHost = await p1.nextMessage((m) => m.type === 'LINK4_RTC_ANSWER');
+    assert.equal(ansOnHost.fromPlayerId, 'l4-p2');
+    assert.equal(ansOnHost.sdp.sdp, 'v=0-ans-p2');
+
+    p1.sendJson({ type: 'LINK4_RTC_ICE', toPlayerId: 'l4-p3', candidate: { candidate: 'cand-p3' } });
+    const iceOnP3 = await p3.nextMessage((m) => m.type === 'LINK4_RTC_ICE');
+    assert.equal(iceOnP3.candidate.candidate, 'cand-p3');
+
+    // Input fallback WS + Frame fallback WS + Sync de .sav individual
+    p3.sendJson({ type: 'LINK4_GUEST_INPUT', keymask: 0x0009, seq: 7 });
+    const inputOnHost = await p1.nextMessage((m) => m.type === 'LINK4_REMOTE_INPUT');
+    assert.equal(inputOnHost.fromPlayerId, 'l4-p3');
+    assert.equal(inputOnHost.slot, 3);
+    assert.equal(inputOnHost.keymask, 0x0009);
+    assert.equal(inputOnHost.seq, 7);
+
+    p1.sendJson({ type: 'LINK4_WS_FRAME', toPlayerId: 'l4-p2', frame: 'data:image/webp;base64,AAAA' });
+    const frameOnP2 = await p2.nextMessage((m) => m.type === 'LINK4_FRAME');
+    assert.equal(frameOnP2.frame, 'data:image/webp;base64,AAAA');
+
+    p1.sendJson({ type: 'LINK4_SAVE_SYNC', toPlayerId: 'l4-p2', saveBase64: 'TkVXX1NBVkVfUDI=' });
+    const saveOnP2 = await p2.nextMessage((m) => m.type === 'LINK4_SAVE_RECEIVED');
+    assert.equal(saveOnP2.saveBase64, 'TkVXX1NBVkVfUDI=');
+
+    // P4 desconecta no meio da partida -> Host recebe LINK4_GUEST_LEFT (slot 4) e P1/P2/P3 seguem ativos
+    p4.close();
+    const guestLeft = await p1.nextMessage((m) => m.type === 'LINK4_GUEST_LEFT');
+    assert.equal(guestLeft.playerId, 'l4-p4');
+    assert.equal(guestLeft.slot, 4);
+    const roomAfterP4Left = await p1.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.link4?.active === true && m.room.link4?.slots?.length === 3
+    );
+    assert.equal(roomAfterP4Left.room.link4.active, true);
+    assert.equal(roomAfterP4Left.room.link4.slots.length, 3);
+
+    // Host encerra sessão -> P2 e P3 recebem LINK4_SESSION_ENDED
+    p1.sendJson({ type: 'LINK4_STOP' });
+    const endedP2 = await p2.nextMessage((m) => m.type === 'LINK4_SESSION_ENDED');
+    const endedP3 = await p3.nextMessage((m) => m.type === 'LINK4_SESSION_ENDED');
+    assert.equal(endedP2.reason, 'stopped');
+    assert.equal(endedP3.reason, 'stopped');
+  } finally {
+    p1.close();
+    p2.close();
+    p3.close();
+    p4.close();
+  }
+});
+
+

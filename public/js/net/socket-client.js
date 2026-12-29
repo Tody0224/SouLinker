@@ -76,6 +76,26 @@ export class SoulLinkSocketClient {
           this.handlers.onLinkRemoteInput(msg);
         } else if (msg.type === 'LINK_REMOTE_FRAME_SYNC' && this.handlers.onLinkRemoteFrameSync) {
           this.handlers.onLinkRemoteFrameSync(msg);
+        } else if (msg.type === 'LINK4_HOST_START' && this.handlers.onLink4HostStart) {
+          this.handlers.onLink4HostStart(msg);
+        } else if (msg.type === 'LINK4_GUEST_JOINED' && this.handlers.onLink4GuestJoined) {
+          this.handlers.onLink4GuestJoined(msg);
+        } else if (msg.type === 'LINK4_SESSION_ENDED' && this.handlers.onLink4SessionEnded) {
+          this.handlers.onLink4SessionEnded(msg);
+        } else if (msg.type === 'LINK4_GUEST_LEFT' && this.handlers.onLink4GuestLeft) {
+          this.handlers.onLink4GuestLeft(msg);
+        } else if (msg.type === 'LINK4_RTC_OFFER' && this.handlers.onLink4RtcOffer) {
+          this.handlers.onLink4RtcOffer(msg);
+        } else if (msg.type === 'LINK4_RTC_ANSWER' && this.handlers.onLink4RtcAnswer) {
+          this.handlers.onLink4RtcAnswer(msg);
+        } else if (msg.type === 'LINK4_RTC_ICE' && this.handlers.onLink4RtcIce) {
+          this.handlers.onLink4RtcIce(msg);
+        } else if (msg.type === 'LINK4_REMOTE_INPUT' && this.handlers.onLink4RemoteInput) {
+          this.handlers.onLink4RemoteInput(msg);
+        } else if (msg.type === 'LINK4_FRAME' && this.handlers.onLink4Frame) {
+          this.handlers.onLink4Frame(msg);
+        } else if (msg.type === 'LINK4_SAVE_RECEIVED' && this.handlers.onLink4SaveReceived) {
+          this.handlers.onLink4SaveReceived(msg);
         } else if (msg.type === 'ERROR' && this.handlers.onError) {
           if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'BAD_PASSWORD' || msg.code === 'ROOM_CODE_REQUIRED') {
             this.lastJoinPayload = null;
