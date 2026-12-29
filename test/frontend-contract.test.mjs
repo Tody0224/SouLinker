@@ -123,6 +123,23 @@ test('CSS contract has balanced braces and preserves Desktop, Nintendo DS dual-l
   assert.ok(css.includes('.lobby-modal-card'));
   assert.ok(css.includes('.my-room-card'));
   assert.ok(css.includes('height: min(760px, 92dvh)'));
+
+  // GBA Hardware × SouLinker Logo theme contract & COEP-safe self-hosted fonts
+  assert.equal(/url\(\s*['"]?https?:\/\//i.test(css), false, 'styles.css não deve carregar recursos externos por CDN');
+  assert.ok(css.includes('--link-violet: #9750fc'));
+  assert.ok(css.includes('--link-mint: #22e3b4'));
+  assert.ok(css.includes('.gba-shoulders'));
+  assert.ok(css.includes('.gba-body'));
+  assert.ok(css.includes('.gba-link-port'));
+  assert.ok(css.includes(':focus-visible'));
+  assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'));
+
+  const fontUrls = Array.from(css.matchAll(/url\(['"]?(\/fonts\/[^'")]+)['"]?\)/g), (m) => m[1]);
+  assert.ok(fontUrls.length >= 6, 'styles.css deve declarar fontes locais self-hosted em /fonts/');
+  for (const fontUrl of fontUrls) {
+    const absFontPath = path.join(ROOT, 'public', fontUrl.replace(/^\//, ''));
+    assert.ok(fs.existsSync(absFontPath), `Arquivo de fonte self-hosted ausente: ${fontUrl}`);
+  }
 });
 
 test('MgbaBridge and NdsBridge implement the unified ConsoleAdapter contract', () => {

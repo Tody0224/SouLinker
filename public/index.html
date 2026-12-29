@@ -102,55 +102,74 @@
     <!-- Centro: Consoles Indigo Clássicos (GBA / Nintendo DS) + Barra de Ações -->
     <section class="emulator-stage" aria-label="Console">
       <div class="screen-wrapper">
-        <!-- Console GBA Indigo Clássico -->
+        <!-- Console GBA Indigo Clássico (AGB-001 × SouLinker) -->
         <div id="gba-shell" class="gba-shell">
-          <div class="gba-shell-grip gba-grip-left" aria-hidden="true">
-            <svg class="gba-grip-svg" width="22" height="22" viewBox="0 0 24 24" fill="none">
-              <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.2" stroke-linejoin="round" />
-              <circle cx="12" cy="12" r="2.2" fill="currentColor" fill-opacity="0.18" />
-            </svg>
+          <div class="gba-shoulders" aria-hidden="true">
+            <span class="gba-shoulder gba-shoulder-l">L</span>
+            <span class="gba-link-port">
+              <span class="gba-link-port-pins"></span>
+              <span class="gba-link-port-label">EXT. LINK</span>
+            </span>
+            <span class="gba-shoulder gba-shoulder-r">R</span>
           </div>
 
-          <div class="gba-lens">
-            <div class="gba-lens-top">
-              <div class="gba-power-group" title="Energia">
-                <span id="power-led" class="gba-power-led" aria-hidden="true"></span>
-                <span class="gba-power-text">POWER</span>
+          <div class="gba-body">
+            <div class="gba-shell-grip gba-grip-left" aria-hidden="true">
+              <div class="gba-dpad-sculpt">
+                <span class="gba-dpad-v"></span>
+                <span class="gba-dpad-h"></span>
+                <span class="gba-dpad-pivot"></span>
               </div>
-              <div id="coop-hud-status" class="coop-hud-status hidden"></div>
+              <div class="gba-meta-pills">
+                <span class="gba-pill-wrap"><span class="gba-rubber-pill"></span><em>START</em></span>
+                <span class="gba-pill-wrap"><span class="gba-rubber-pill"></span><em>SELECT</em></span>
+              </div>
             </div>
 
-            <div class="gba-viewport">
-              <canvas id="gba-screen" width="240" height="160" tabindex="0" data-testid="gba-screen"></canvas>
-              <canvas id="coop-overlay" width="240" height="160" data-testid="coop-overlay" aria-hidden="true"></canvas>
+            <div class="gba-lens">
+              <div class="gba-lens-top">
+                <div class="gba-power-group" title="Energia">
+                  <span id="power-led" class="gba-power-led" aria-hidden="true"></span>
+                  <span class="gba-power-text">POWER</span>
+                </div>
+                <div id="coop-hud-status" class="coop-hud-status hidden"></div>
+              </div>
 
-              <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward ativo">FF 3x</div>
+              <div class="gba-viewport">
+                <canvas id="gba-screen" width="240" height="160" tabindex="0" data-testid="gba-screen"></canvas>
+                <canvas id="coop-overlay" width="240" height="160" data-testid="coop-overlay" aria-hidden="true"></canvas>
 
-              <div id="rom-overlay" class="rom-overlay">
-                <div class="rom-card">
-                  <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
-                  <h2 id="gba-rom-overlay-title">Carregar ROM de Pokémon (.gba)</h2>
-                  <p id="gba-rom-overlay-desc">Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.</p>
-                  <input id="rom-file-input" type="file" accept=".gba" hidden />
-                  <input id="sav-file-input" type="file" accept=".sav" hidden />
-                  <p id="gba-randomizer-note" class="rom-randomizer-note hidden"></p>
-                  <div class="rom-actions">
-                    <button id="select-rom-btn" class="btn-primary" type="button">Selecionar ROM .gba</button>
+                <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward ativo">FF 3x</div>
+
+                <div id="rom-overlay" class="rom-overlay">
+                  <div class="rom-card">
+                    <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
+                    <h2 id="gba-rom-overlay-title">Carregar ROM de Pokémon (.gba)</h2>
+                    <p id="gba-rom-overlay-desc">Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.</p>
+                    <input id="rom-file-input" type="file" accept=".gba" hidden />
+                    <input id="sav-file-input" type="file" accept=".sav" hidden />
+                    <p id="gba-randomizer-note" class="rom-randomizer-note hidden"></p>
+                    <div class="rom-actions">
+                      <button id="select-rom-btn" class="btn-primary" type="button">Selecionar ROM .gba</button>
+                    </div>
                   </div>
                 </div>
               </div>
+
+              <div class="gba-lens-footer">
+                <span class="gba-wordmark">GAME BOY <em>ADVANCE</em></span>
+              </div>
             </div>
 
-            <div class="gba-lens-footer">
-              <span class="gba-wordmark">GAME BOY <em>ADVANCE</em></span>
+            <div class="gba-shell-grip gba-grip-right" aria-hidden="true">
+              <div class="gba-ab-cluster">
+                <span class="gba-face-btn gba-face-b">B</span>
+                <span class="gba-face-btn gba-face-a">A</span>
+              </div>
+              <div class="gba-speaker-grille">
+                <span></span><span></span><span></span><span></span><span></span>
+              </div>
             </div>
-          </div>
-
-          <div class="gba-shell-grip gba-grip-right" aria-hidden="true">
-            <svg class="gba-grip-svg" width="22" height="32" viewBox="0 0 22 32" fill="none">
-              <circle cx="15" cy="9.5" r="5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.2" />
-              <circle cx="7" cy="21.5" r="5" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.2" />
-            </svg>
           </div>
         </div>
 
@@ -398,12 +417,29 @@
             <input id="input-console" type="hidden" value="gba" />
             <div id="lobby-console-switch" class="console-segmented" role="radiogroup" aria-label="Selecionar console">
               <button type="button" class="console-seg-btn active" data-console="gba" role="radio" aria-checked="true">
-                <span class="console-seg-title">Game Boy Advance</span>
-                <span class="console-seg-sub">Gen 3 · Hoenn / Kanto</span>
+                <span class="console-seg-head">
+                  <svg class="console-seg-icon" width="22" height="14" viewBox="0 0 22 14" fill="none" aria-hidden="true">
+                    <rect x="1" y="2" width="20" height="10" rx="4" stroke="currentColor" stroke-width="1.4" />
+                    <rect x="6" y="4" width="10" height="6" rx="1" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1" />
+                    <path d="M3.5 5.5v3M2 7h3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
+                    <circle cx="18.2" cy="6.2" r="0.9" fill="currentColor" />
+                    <circle cx="19.6" cy="7.8" r="0.9" fill="currentColor" />
+                  </svg>
+                  <span class="console-seg-title">Game Boy Advance</span>
+                </span>
+                <span class="console-seg-sub">Gen 3 · Emerald / FireRed / Quetzal</span>
               </button>
               <button type="button" class="console-seg-btn" data-console="nds" role="radio" aria-checked="false">
-                <span class="console-seg-title">Nintendo DS</span>
-                <span class="console-seg-sub">Gen 5 · Unova</span>
+                <span class="console-seg-head">
+                  <svg class="console-seg-icon" width="18" height="16" viewBox="0 0 18 16" fill="none" aria-hidden="true">
+                    <rect x="2" y="1" width="14" height="6.2" rx="1.5" stroke="currentColor" stroke-width="1.3" />
+                    <rect x="5" y="2.4" width="8" height="3.4" rx="0.5" fill="currentColor" fill-opacity="0.22" />
+                    <rect x="2" y="8.8" width="14" height="6.2" rx="1.5" stroke="currentColor" stroke-width="1.3" />
+                    <rect x="5" y="10.2" width="8" height="3.4" rx="0.5" fill="currentColor" fill-opacity="0.22" />
+                  </svg>
+                  <span class="console-seg-title">Nintendo DS</span>
+                </span>
+                <span class="console-seg-sub">Gen 5 · Black / White 1 &amp; 2</span>
               </button>
             </div>
           </div>
