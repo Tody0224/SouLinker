@@ -5,9 +5,12 @@
  */
 
 export const LINK_BASE_FPS = 60;
-export const DEFAULT_LINK_INPUT_DELAY_FRAMES = 3;
-export const LINK_FRAME_SYNC_INTERVAL = 45;
+export const DEFAULT_LINK_INPUT_DELAY_FRAMES = 8;
+export const LINK_FRAME_SYNC_INTERVAL = 15;
 export const MIN_FPS_CHANGE_COOLDOWN_FRAMES = 45;
+export const MAX_LINK_LEAD_FRAMES = 14;
+export const LINK_CATCHUP_RESUME_FRAMES = 6;
+export const LINK_CATCHUP_TIMEOUT_MS = 1500;
 
 export const ALLOWED_LINK_BUTTONS = new Set([
   'Up',
@@ -48,18 +51,28 @@ export class LinkCableSyncController {
   constructor({
     localSlot = 1,
     inputDelayFrames = DEFAULT_LINK_INPUT_DELAY_FRAMES,
+    catchupTimeoutMs = LINK_CATCHUP_TIMEOUT_MS,
     applyButton = () => {},
     sendInput = () => {},
     sendFrameSync = () => {},
-    setTargetFps = () => {}
+    setTargetFps = () => {},
+    onPauseForCatchup = () => {},
+    onResumeFromCatchup = () => {},
+    onCatchupChange = () => {},
+    onLateInput = () => {}
   } = {}) {
     this.localSlot = localSlot === 2 ? 2 : 1;
     this.remoteSlot = this.localSlot === 1 ? 2 : 1;
-    this.inputDelayFrames = Math.max(0, Math.min(12, Math.floor(Number(inputDelayFrames) || 0)));
+    this.inputDelayFrames = Math.max(0, Math.min(20, Math.floor(Number(inputDelayFrames) || 0)));
+    this.catchupTimeoutMs = Math.max(250, Math.floor(Number(catchupTimeoutMs) || LINK_CATCHUP_TIMEOUT_MS));
     this.applyButton = applyButton;
     this.sendInput = sendInput;
     this.sendFrameSync = sendFrameSync;
     this.setTargetFps = setTargetFps;
+    this.onPauseForCatchup = onPauseForCatchup;
+    this.onResumeFromCatchup = onResumeFromCatchup;
+    this.onCatchupChange = onCatchupChange;
+    this.onLateInput = onLateInput;
 
     this.active = false;
     this.sessionId = '';
@@ -72,13 +85,17 @@ export class LinkCableSyncController {
     this._pendingEvents = [];
     this._localHeld = new Set();
     this._remoteHeld = new Set();
+    this.waitingForPartner = false;
+    this._catchupTimer = null;
+    this.lateInputCount = 0;
+    this.lastLateDiff = 0;
   }
 
   start(sessionId, { localSlot = this.localSlot, inputDelayFrames = this.inputDelayFrames } = {}) {
     this.reset({ releaseHeld: false });
     this.localSlot = localSlot === 2 ? 2 : 1;
     this.remoteSlot = this.localSlot === 1 ? 2 : 1;
-    this.inputDelayFrames = Math.max(0, Math.min(12, Math.floor(Number(inputDelayFrames) || 0)));
+    this.inputDelayFrames = Math.max(0, Math.min(20, Math.floor(Number(inputDelayFrames) || 0)));
     this.sessionId = String(sessionId || '');
     this.active = true;
     this.currentTargetFps = LINK_BASE_FPS;
@@ -90,7 +107,7 @@ export class LinkCableSyncController {
    * Chamado pelo callback de fim de frame do emulador (dispara 2x por frame lógico no modo 2 cores).
    */
   onCoreVideoFrameEnded({ callbacksPerStep = 2 } = {}) {
-    if (!this.active) return;
+    if (!this.active || this.waitingForPartner) return;
     this.rawCallbackCount++;
     const step = Math.max(1, callbacksPerStep);
     if (this.rawCallbackCount % step !== 0) return;
@@ -155,6 +172,11 @@ export class LinkCableSyncController {
     if (slot === this.localSlot) return false;
 
     const targetFrame = Number.isFinite(Number(msg.frame)) ? Math.max(0, Math.floor(Number(msg.frame))) : this.frame;
+    if (targetFrame < this.frame) {
+      this.lateInputCount++;
+      this.lastLateDiff = this.frame - targetFrame;
+      this.onLateInput({ count: this.lateInputCount, diff: this.lastLateDiff, targetFrame, frame: this.frame });
+    }
     if (targetFrame <= this.frame) {
       this._applyAndTrack(slot, button, state);
     } else {
@@ -180,6 +202,13 @@ export class LinkCableSyncController {
 
     this.lastRemoteFrame = remoteFrame;
     const diff = this.frame - remoteFrame;
+
+    if (diff > MAX_LINK_LEAD_FRAMES && !this.waitingForPartner) {
+      this._enterCatchupPause();
+    } else if (diff <= LINK_CATCHUP_RESUME_FRAMES && this.waitingForPartner) {
+      this._exitCatchupPause();
+    }
+
     const nextFps = computeLinkPacingFps(this.frame, remoteFrame);
     if (nextFps !== this.currentTargetFps) {
       const returningToBase = nextFps === LINK_BASE_FPS;
@@ -192,6 +221,34 @@ export class LinkCableSyncController {
       }
     }
     return this.currentTargetFps;
+  }
+
+  _enterCatchupPause() {
+    this.waitingForPartner = true;
+    if (this._catchupTimer) {
+      clearTimeout(this._catchupTimer);
+      this._catchupTimer = null;
+    }
+    this._catchupTimer = setTimeout(() => {
+      this._catchupTimer = null;
+      if (this.waitingForPartner) {
+        this._exitCatchupPause();
+      }
+    }, this.catchupTimeoutMs);
+    this._catchupTimer.unref?.();
+    this.onPauseForCatchup();
+    this.onCatchupChange(true);
+  }
+
+  _exitCatchupPause() {
+    if (this._catchupTimer) {
+      clearTimeout(this._catchupTimer);
+      this._catchupTimer = null;
+    }
+    if (!this.waitingForPartner) return;
+    this.waitingForPartner = false;
+    this.onResumeFromCatchup();
+    this.onCatchupChange(false);
   }
 
   _applyAndTrack(slot, button, state) {
@@ -231,6 +288,16 @@ export class LinkCableSyncController {
   }
 
   reset({ releaseHeld = true } = {}) {
+    if (this._catchupTimer) {
+      clearTimeout(this._catchupTimer);
+      this._catchupTimer = null;
+    }
+    const wasWaiting = this.waitingForPartner;
+    this.waitingForPartner = false;
+    if (wasWaiting) {
+      this.onResumeFromCatchup();
+      this.onCatchupChange(false);
+    }
     if (releaseHeld) {
       this.releaseAllHeld();
     } else {
@@ -244,6 +311,8 @@ export class LinkCableSyncController {
     this.lastRemoteFrame = null;
     this._lastFpsChangeFrame = -Infinity;
     this._pendingEvents = [];
+    this.lateInputCount = 0;
+    this.lastLateDiff = 0;
     if (this.currentTargetFps !== LINK_BASE_FPS) {
       this.currentTargetFps = LINK_BASE_FPS;
       this.setTargetFps(LINK_BASE_FPS);

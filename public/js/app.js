@@ -239,7 +239,23 @@ class SoulLinkApp {
           this.socket.send({ type: 'LINK_FRAME_SYNC', ...evt });
         }
       },
-      setTargetFps: (fps) => this.bridge.setLinkTargetFps(fps)
+      setTargetFps: (fps) => this.bridge.setLinkTargetFps(fps),
+      onPauseForCatchup: () => {
+        if (this.bridge.linkCableActive) this.bridge.pause({ releaseButtons: false });
+      },
+      onResumeFromCatchup: () => {
+        if (this.bridge.linkCableActive) this.bridge.resume();
+      },
+      onCatchupChange: () => {
+        this.updateCoopHudStatus();
+        if (this.bridge.linkCableActive) this.renderRightPanel();
+      },
+      onLateInput: ({ count }) => {
+        if (count === 1) {
+          this.updateCoopHudStatus();
+          if (this.bridge.linkCableActive) this.renderRightPanel();
+        }
+      }
     });
     this.monitor = new Gen3MemoryMonitor(this.bridge, 'emerald');
 
@@ -2427,7 +2443,9 @@ class SoulLinkApp {
     if (!gbaHud) return;
 
     if (this.bridge.linkCableActive) {
-      gbaHud.textContent = `Cabo Link · Jogador ${this.bridge.linkLocalSlot || 1}`;
+      gbaHud.textContent = this.linkSync.waitingForPartner
+        ? 'Aguardando parceiro...'
+        : `Cabo Link · Jogador ${this.bridge.linkLocalSlot || 1}`;
       gbaHud.classList.remove('hidden');
       return;
     }
@@ -3737,7 +3755,7 @@ class SoulLinkApp {
     const p1SaveBytes = msg.p1SaveBase64 ? base64ToUint8(msg.p1SaveBase64) : null;
     const p2SaveBytes = msg.p2SaveBase64 ? base64ToUint8(msg.p2SaveBase64) : null;
     const delayMs = Math.max(0, Math.min(2000, Number(msg.startDelayMs) || 0));
-    const inputDelayFrames = Number.isFinite(Number(msg.inputDelayFrames)) ? Number(msg.inputDelayFrames) : 3;
+    const inputDelayFrames = Number.isFinite(Number(msg.inputDelayFrames)) ? Number(msg.inputDelayFrames) : 8;
     const sessionId = msg.sessionId;
     this._linkPendingSessionId = sessionId;
 
@@ -4559,8 +4577,10 @@ class SoulLinkApp {
           let statusLabel = 'Carregue sua ROM';
           let statusWaiting = true;
           if (iAmInLink) {
-            statusLabel = `Conectado · P${mySlot}`;
-            statusWaiting = false;
+            statusLabel = this.linkSync.waitingForPartner
+              ? 'Aguardando parceiro...'
+              : `Conectado · P${mySlot}`;
+            statusWaiting = Boolean(this.linkSync.waitingForPartner);
           } else if (linkFullForMe) {
             statusLabel = 'Dupla conectada';
             statusWaiting = true;
@@ -4664,6 +4684,11 @@ class SoulLinkApp {
                 ${btnDisabled ? 'disabled' : ''}
               >${escapeHtml(btnLabel)}</button>
               <p class="story-coop-hint">Cada jogador joga na sua tela com sua própria ROM. Salve no jogo (<strong>Start → Save</strong>) antes de conectar; depois abra <strong>Start → Co-op</strong>.</p>
+              ${
+                iAmInLink && this.linkSync.lateInputCount > 0
+                  ? '<p class="story-coop-hint" style="color: var(--warning, #f5b942);">A conexão oscilou — se os personagens saírem do lugar, salve (<strong>Start → Save</strong>) e reconecte o Cabo Link.</p>'
+                  : ''
+              }
               ${capacityNoteHtml}
             </section>
           `;

@@ -990,12 +990,14 @@ export class MgbaBridge {
     this.releaseGbaButton(btnId);
   }
 
-  pause() {
+  pause({ releaseButtons = true } = {}) {
     if (this.mode !== 'WASM' || !this.module) return;
-    for (const btn of Array.from(this._activePressedButtons)) {
-      this.releaseGbaButton(btn);
+    if (releaseButtons) {
+      for (const btn of Array.from(this._activePressedButtons)) {
+        this.releaseGbaButton(btn);
+      }
+      this._activePressedButtons.clear();
     }
-    this._activePressedButtons.clear();
     try {
       this.module.pauseGame?.();
     } catch {}

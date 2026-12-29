@@ -2,7 +2,10 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import {
   LINK_BASE_FPS,
+  DEFAULT_LINK_INPUT_DELAY_FRAMES,
   LINK_FRAME_SYNC_INTERVAL,
+  MAX_LINK_LEAD_FRAMES,
+  LINK_CATCHUP_RESUME_FRAMES,
   computeLinkPacingFps,
   LinkCableSyncController
 } from '../public/js/emulator/link-cable-sync.js';
@@ -108,6 +111,12 @@ test('LinkCableSyncController applies local & remote inputs on exact scheduled f
   assert.equal(p1Syncs.length, 1);
   assert.equal(p1Syncs[0].frame, LINK_FRAME_SYNC_INTERVAL);
   assert.equal(p1Syncs[0].slot, 1);
+
+  // Advance to frame 45 to test drift pacing with matching remote frame numbers
+  while (ctrl1.frame < 45) {
+    stepBothOneLogicalFrame();
+  }
+  assert.equal(p1Syncs.length, 3);
 
   // Drift pacing: ctrl2 reports frame 30 while ctrl1 is at 45 -> ctrl1 slows down
   const paced = ctrl1.handleRemoteFrameSync({ sessionId: 'lnk-abc', slot: 2, frame: 30 });
@@ -446,5 +455,118 @@ test('Gen3 ROM parser supports Gen 4-9 expanded species, names, and wild encount
   assert.equal(route101.methods.land[0].name, 'Pecharunt');
   assert.equal(route101.methods.land[1].name, 'Dragapult');
 });
+
+test('LinkCableSyncController defaults use 8-frame input delay and 15-frame heartbeat with catch-up barrier and late-input tracking', () => {
+  assert.equal(DEFAULT_LINK_INPUT_DELAY_FRAMES, 8);
+  assert.equal(LINK_FRAME_SYNC_INTERVAL, 15);
+  assert.equal(MAX_LINK_LEAD_FRAMES, 14);
+  assert.equal(LINK_CATCHUP_RESUME_FRAMES, 6);
+
+  let pauses = 0;
+  let resumes = 0;
+  const catchupStates = [];
+  const lateEvents = [];
+  const ctrl = new LinkCableSyncController({
+    localSlot: 1,
+    catchupTimeoutMs: 5000,
+    onPauseForCatchup: () => { pauses++; },
+    onResumeFromCatchup: () => { resumes++; },
+    onCatchupChange: (waiting) => catchupStates.push(waiting),
+    onLateInput: (info) => lateEvents.push(info)
+  });
+
+  ctrl.start('lnk-sync', { localSlot: 1 });
+  assert.equal(ctrl.inputDelayFrames, 8);
+
+  const stepOne = () => {
+    ctrl.onCoreVideoFrameEnded({ callbacksPerStep: 2 });
+    ctrl.onCoreVideoFrameEnded({ callbacksPerStep: 2 });
+  };
+  for (let i = 0; i < 30; i++) stepOne();
+  assert.equal(ctrl.frame, 30);
+
+  // Remote is 15 frames behind (> 14) -> enters catch-up pause
+  ctrl.handleRemoteFrameSync({ sessionId: 'lnk-sync', slot: 2, frame: 15 });
+  assert.equal(ctrl.waitingForPartner, true);
+  assert.equal(pauses, 1);
+  assert.equal(resumes, 0);
+  assert.deepEqual(catchupStates, [true]);
+
+  // While waiting, frame must NOT advance
+  stepOne();
+  stepOne();
+  assert.equal(ctrl.frame, 30);
+
+  // Remote catches up only to diff = 10 (still > 6) -> stays paused
+  ctrl.handleRemoteFrameSync({ sessionId: 'lnk-sync', slot: 2, frame: 20 });
+  assert.equal(ctrl.waitingForPartner, true);
+  assert.equal(resumes, 0);
+
+  // Remote catches up to diff = 6 (<= 6) -> resumes cleanly
+  ctrl.handleRemoteFrameSync({ sessionId: 'lnk-sync', slot: 2, frame: 24 });
+  assert.equal(ctrl.waitingForPartner, false);
+  assert.equal(resumes, 1);
+  assert.deepEqual(catchupStates, [true, false]);
+
+  // Frame advances again once resumed
+  stepOne();
+  assert.equal(ctrl.frame, 31);
+
+  // Late remote input increments lateInputCount and lastLateDiff
+  assert.equal(
+    ctrl.handleRemoteInput({ sessionId: 'lnk-sync', slot: 2, frame: 27, button: 'A', state: 'down' }),
+    true
+  );
+  assert.equal(ctrl.lateInputCount, 1);
+  assert.equal(ctrl.lastLateDiff, 4);
+  assert.equal(lateEvents.length, 1);
+
+  // On-time remote input does NOT increment lateInputCount
+  assert.equal(
+    ctrl.handleRemoteInput({ sessionId: 'lnk-sync', slot: 2, frame: 35, button: 'B', state: 'down' }),
+    true
+  );
+  assert.equal(ctrl.lateInputCount, 1);
+
+  // Trigger catch-up pause again and confirm reset() clears waiting state, resumes, and resets counters
+  ctrl.handleRemoteFrameSync({ sessionId: 'lnk-sync', slot: 2, frame: 10 });
+  assert.equal(ctrl.waitingForPartner, true);
+  ctrl.reset({ releaseHeld: false });
+  assert.equal(ctrl.waitingForPartner, false);
+  assert.equal(resumes, 2);
+  assert.equal(ctrl.lateInputCount, 0);
+  assert.equal(ctrl.lastLateDiff, 0);
+});
+
+test('MgbaBridge.pause({ releaseButtons: false }) preserves held buttons for catch-up pauses', async () => {
+  const { MgbaBridge } = await import('../public/js/emulator/mgba-bridge.js');
+  const fakeCanvas = { focus: () => {}, addEventListener: () => {} };
+  const bridge = new MgbaBridge(fakeCanvas, {});
+  const unpressed = [];
+  let pausedCalls = 0;
+  let resumedCalls = 0;
+  bridge.mode = 'WASM';
+  bridge.module = {
+    buttonUnpress: (btn) => unpressed.push(btn),
+    pauseGame: () => { pausedCalls++; },
+    resumeGame: () => { resumedCalls++; }
+  };
+  bridge._activePressedButtons.add('Right');
+
+  bridge.pause({ releaseButtons: false });
+  assert.equal(pausedCalls, 1);
+  assert.equal(bridge.isPaused, true);
+  assert.equal(bridge._activePressedButtons.has('Right'), true);
+  assert.equal(unpressed.length, 0);
+
+  bridge.resume();
+  assert.equal(resumedCalls, 1);
+  assert.equal(bridge.isPaused, false);
+
+  bridge.pause();
+  assert.equal(bridge._activePressedButtons.size, 0);
+  assert.equal(unpressed.length, 1);
+});
+
 
 

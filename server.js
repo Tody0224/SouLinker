@@ -139,7 +139,7 @@ function sanitizeCoopMonPreviewList(list) {
 
 const MAX_LINK_SAVE_BASE64_BYTES = 260 * 1024;
 const LINK_START_DELAY_MS = 450;
-const LINK_DEFAULT_INPUT_DELAY_FRAMES = 3;
+const LINK_DEFAULT_INPUT_DELAY_FRAMES = 8;
 
 function createInitialLinkCableState() {
   return {
