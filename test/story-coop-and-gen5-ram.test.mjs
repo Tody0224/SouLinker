@@ -404,21 +404,25 @@ test('UI contract: DS manual route/badge buttons are completely removed and Stor
   assert.equal(appSrc.includes('data-ds-faint'), false, 'Botão manual Morreu do DS deve ser removido');
   assert.equal(appSrc.includes('data-ds-release'), false, 'Botão manual Liberado do DS deve ser removido');
 
-  // Automatic DS + Story Co-op + Quetzal Cabo Link contracts present
+  // Automatic DS + Story Co-op + Quetzal peer-to-peer Cabo Link contracts present (ZERO GBA screen streaming)
   assert.ok(appSrc.includes('Gen5MemoryMonitor'));
   assert.equal(appSrc.includes('patchGbaDoubleBattles'), false, 'Patcher vanilla GBA 2v2 deve estar removido do app.js');
   assert.equal(appSrc.includes('patchNdsDoubleBattles'), false, 'Patcher vanilla NDS 2v2 deve estar removido do app.js');
   assert.equal(appSrc.includes('História Co-op 2v2'), false, 'Painel antigo História Co-op 2v2 deve estar removido');
+  assert.equal(appSrc.includes('isGbaLinkHost'), false, 'Streaming de tela GBA (isGbaLinkHost) deve estar removido');
+  assert.equal(appSrc.includes('isGbaLinkGuest'), false, 'Streaming de tela GBA (isGbaLinkGuest) deve estar removido');
+  assert.equal(appSrc.includes('data-link-player'), false, 'Botões Tela P1/Tela P2 devem estar removidos');
   assert.ok(appSrc.includes('Cabo Link · Quetzal'));
-  assert.ok(appSrc.includes('isGbaLinkHost'));
-  assert.ok(appSrc.includes('isGbaLinkGuest'));
-  assert.ok(appSrc.includes('COOP_LINK_INPUT'));
+  assert.ok(appSrc.includes('LinkCableSyncController'));
+  assert.ok(appSrc.includes('LINK_CABLE_READY'));
+  assert.ok(appSrc.includes('LINK_INPUT'));
+  assert.ok(appSrc.includes('LINK_FRAME_SYNC'));
+  assert.ok(appSrc.includes('LINK_CABLE_STOP'));
   assert.ok(appSrc.includes('reapplyRandomizerToLoadedRom'));
   assert.ok(appSrc.includes('RESET_RUN_RECORDS'));
   assert.ok(appSrc.includes('renderStoryCoopPanel'));
   assert.ok(appSrc.includes('COOP_STREAM_FRAME'));
   assert.ok(appSrc.includes('COOP_SET_CONTROL'));
-  assert.ok(appSrc.includes('COOP_LINK_STATE'));
   assert.ok(html.includes('id="gba-rom-overlay-title"'));
   assert.ok(html.includes('id="nds-rom-overlay-title"'));
   assert.ok(html.includes('id="nds-coop-hud-status"'));
@@ -426,7 +430,10 @@ test('UI contract: DS manual route/badge buttons are completely removed and Stor
   assert.ok(socketSrc.includes("msg.type === 'COOP_REMOTE_INPUT'"));
   assert.ok(socketSrc.includes("msg.type === 'COOP_REMOTE_TOUCH'"));
   assert.ok(socketSrc.includes("msg.type === 'COOP_RELEASE_ALL'"));
-  assert.ok(socketSrc.includes("msg.type === 'COOP_LINK_REMOTE_INPUT'"));
+  assert.ok(socketSrc.includes("msg.type === 'LINK_SESSION_START'"));
+  assert.ok(socketSrc.includes("msg.type === 'LINK_SESSION_ENDED'"));
+  assert.ok(socketSrc.includes("msg.type === 'LINK_REMOTE_INPUT'"));
+  assert.ok(socketSrc.includes("msg.type === 'LINK_REMOTE_FRAME_SYNC'"));
 });
 
 test('GBA and Nintendo DS monitors enforce FAST text speed and SET battle style by default without corrupting other options', () => {
@@ -752,8 +759,10 @@ test('GBA Story Co-op progress flags merge monotonically, monitor suppresses inj
   assert.equal(html.includes('id="coop-battle-turn-banner"'), false);
   assert.equal(html.includes('id="coop-arm-battle-btn"'), false);
   assert.ok(serverSrc.includes("msg.type === 'RESET_RUN_RECORDS'"));
-  assert.ok(serverSrc.includes("msg.type === 'COOP_LINK_STATE'"));
-  assert.ok(serverSrc.includes("msg.type === 'COOP_LINK_INPUT'"));
+  assert.ok(serverSrc.includes("msg.type === 'LINK_CABLE_READY'"));
+  assert.ok(serverSrc.includes("msg.type === 'LINK_INPUT'"));
+  assert.ok(serverSrc.includes("msg.type === 'LINK_FRAME_SYNC'"));
+  assert.ok(serverSrc.includes("msg.type === 'LINK_CABLE_STOP'"));
 });
 
 test('GBA mGBA bridge locates IWRAM+EWRAM with 0 Pokémon (New Game / Intro) and applies FAST text + SET battle style without false violation alerts', () => {
@@ -964,11 +973,14 @@ test('Gen3MemoryMonitor ignores overworld/Pokémon Center/scripted heals and uni
   assert.equal(monitor.readStoryProgressFlags(), null, 'SaveBlock1 preenchido com 0xFF (tela título) deve retornar null');
 });
 
-test('MgbaBridge Link Cable session lifecycle supports start, player switching, remote P2 input, and stop', () => {
+test('MgbaBridge peer-to-peer Link Cable lifecycle locks localSlot (P1 or P2), isolates remote input, locks FF at 1x, and persists own slot save', () => {
   const files = new Map();
   const events = [];
+  const coreSettingsLog = [];
+  let callbacks = null;
   let active = 1;
   let running = false;
+  let fsSynced = 0;
 
   const bridge = new MgbaBridge(null, {});
   bridge.mode = 'WASM';
@@ -991,6 +1003,14 @@ test('MgbaBridge Link Cable session lifecycle supports start, player switching, 
         return { size: files.get(p).length };
       }
     },
+    FSSync: () => {
+      fsSynced++;
+      return Promise.resolve();
+    },
+    setCoreSettings: (cfg) => coreSettingsLog.push(cfg),
+    addCoreCallbacks: (cbs) => {
+      callbacks = cbs;
+    },
     linkLocalStartSession: (cfg) => {
       events.push(['start', cfg.player1.savePath, cfg.player2.savePath]);
       running = true;
@@ -1012,29 +1032,56 @@ test('MgbaBridge Link Cable session lifecycle supports start, player switching, 
   };
 
   assert.equal(bridge.isLinkCableSupported(), true);
-  const startRes = bridge.startLinkCableSession();
-  assert.equal(startRes.started, true);
-  assert.equal(bridge.linkCableActive, true);
-  assert.equal(bridge.getLinkCableStatus().running, true);
 
-  assert.equal(bridge.setLinkActivePlayer(2), true);
+  // Start as Player 2 with both saves provided by mediator
+  const p1Initial = new Uint8Array([1, 2, 3, 4]);
+  const p2Initial = new Uint8Array([9, 8, 7, 6]);
+  let frameTicks = 0;
+  const startRes = bridge.startLinkCableSession({
+    localSlot: 2,
+    p1SaveBytes: p1Initial,
+    p2SaveBytes: p2Initial,
+    onVideoFrameEnded: () => frameTicks++
+  });
+  assert.equal(startRes.started, true);
+  assert.equal(startRes.localSlot, 2);
+  assert.equal(bridge.linkCableActive, true);
+  assert.equal(bridge.linkLocalSlot, 2);
   assert.equal(bridge.linkActivePlayer, 2);
+  assert.equal(active, 2, 'Jogador 2 deve ficar travado na tela do slot 2');
+  assert.deepEqual(files.get('/data/saves/link_p1.sav'), p1Initial);
+  assert.deepEqual(files.get('/data/saves/link_p2.sav'), p2Initial);
+
+  // Callbacks must be registered AFTER linkLocalStartSession
+  assert.ok(callbacks && typeof callbacks.videoFrameEndedCallback === 'function');
+  callbacks.videoFrameEndedCallback();
+  assert.equal(frameTicks, 1);
+
+  // Fast-forward is locked to 1x during Cabo Link
+  assert.equal(bridge.setFastForward(3), 1);
+
+  // Dynamic FPS pacing works
+  assert.equal(bridge.setLinkTargetFps(54), true);
+  assert.equal(coreSettingsLog[coreSettingsLog.length - 1].baseFpsTarget, 54);
+
+  // Local button press on P2 goes to slot 2; remote button for P1 briefly switches to 1 then restores 2
   bridge.pressGbaButton('B');
   bridge.releaseGbaButton('B');
-  assert.equal(bridge.linkActivePlayer, 2);
-  assert.equal(active, 2);
-  assert.ok(events.some((e) => e[0] === 'down' && e[1] === 1 && e[2] === 'B'));
-  assert.ok(events.some((e) => e[0] === 'up' && e[1] === 1 && e[2] === 'B'));
+  assert.ok(events.some((e) => e[0] === 'down' && e[1] === 2 && e[2] === 'B'));
+  assert.equal(bridge.sendRemoteButtonToPlayer(1, 'A', 'down'), true);
+  assert.equal(active, 2, 'Tela do Jogador 2 nunca pode mudar ao aplicar entrada remota de P1');
+  assert.ok(events.some((e) => e[0] === 'down' && e[1] === 1 && e[2] === 'A'));
 
-  // Switch back to P1 and send remote button to P2 (must temporarily switch to 2 then restore 1)
-  assert.equal(bridge.setLinkActivePlayer(1), true);
-  assert.equal(bridge.sendRemoteButtonToPlayer(2, 'A', 'down'), true);
-  assert.equal(bridge.linkActivePlayer, 1);
-  assert.equal(active, 1);
-  assert.ok(events.some((e) => e[0] === 'down' && e[1] === 2 && e[2] === 'A'));
+  // Simulate P2 saving in-game -> persistLinkSlotSave copies link_p2.sav back to active_rom.sav
+  const p2Updated = new Uint8Array([9, 8, 7, 99]);
+  files.set('/data/saves/link_p2.sav', p2Updated);
+  callbacks.saveDataUpdatedCallback();
+  assert.deepEqual(files.get('/data/saves/active_rom.sav'), p2Updated);
+  assert.ok(fsSynced >= 1);
 
   assert.equal(bridge.stopLinkCableSession({ reloadSinglePlayer: false }), true);
   assert.equal(bridge.linkCableActive, false);
+  assert.equal(bridge.linkLocalSlot, 1);
   assert.equal(running, false);
 });
 

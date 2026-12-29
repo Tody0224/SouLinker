@@ -30,9 +30,11 @@ function connectWs() {
     const ws = new WebSocket(wsUrl);
     const queue = [];
     const waiters = [];
+    ws.received = [];
 
     ws.on('message', (raw) => {
       const parsed = JSON.parse(String(raw));
+      ws.received.push(parsed);
       if (waiters.length > 0) {
         const next = waiters.shift();
         next.resolve(parsed);
@@ -809,7 +811,7 @@ test('WebSocket Story Co-op (coop2_story): shared-save stream relay, remote inpu
   }
 });
 
-test('WebSocket GBA Quetzal Cabo Link relay and RESET_RUN_RECORDS clear routes, party, badges, and progressSync', async () => {
+test('WebSocket GBA Quetzal peer-to-peer Cabo Link mediator (no GBA screen streaming) and RESET_RUN_RECORDS', async () => {
   const host = await connectWs();
   const guest = await connectWs();
   try {
@@ -851,53 +853,108 @@ test('WebSocket GBA Quetzal Cabo Link relay and RESET_RUN_RECORDS clear routes, 
     });
     await host.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.routes?.['101'] && m.room.players.find((p) => p.id === 'qz-host')?.badges === 2);
 
-    // Host enables Cabo Link and guest sends remote P2 input -> Host receives COOP_LINK_REMOTE_INPUT
-    host.sendJson({ type: 'COOP_LINK_STATE', active: true, activePlayer: 1, romTitle: 'Pokémon Quetzal' });
-    const linkState = await guest.nextMessage(
+    // 1. Mismatched ROM hashes must fail cleanly with LINK_ROM_MISMATCH
+    host.sendJson({
+      type: 'LINK_CABLE_READY',
+      ready: true,
+      romHash: 'hash-quetzal-v8',
+      romTitle: 'Pokémon Quetzal',
+      saveBase64: 'U1NBVkUx'
+    });
+    const hostReadyState = await guest.nextMessage(
       (m) => m.type === 'ROOM_STATE' && m.event?.kind === 'LINK_CABLE_UPDATED'
     );
-    assert.equal(linkState.room.storyCoop.linkCable.active, true);
-    assert.equal(linkState.room.storyCoop.linkCable.romTitle, 'Pokémon Quetzal');
+    assert.deepEqual(hostReadyState.room.linkCable.readyPlayerIds, ['qz-host']);
 
-    // Host streams GBA frame while Cabo Link is active -> Guest receives COOP_FRAME
+    guest.sendJson({
+      type: 'LINK_CABLE_READY',
+      ready: true,
+      romHash: 'hash-different-rom',
+      romTitle: 'Outra ROM',
+      saveBase64: 'U1NBVkUy'
+    });
+    const mismatchErrHost = await host.nextMessage((m) => m.type === 'ERROR' && m.code === 'LINK_ROM_MISMATCH');
+    const mismatchErrGuest = await guest.nextMessage((m) => m.type === 'ERROR' && m.code === 'LINK_ROM_MISMATCH');
+    assert.equal(mismatchErrHost.code, 'LINK_ROM_MISMATCH');
+    assert.equal(mismatchErrGuest.code, 'LINK_ROM_MISMATCH');
+
+    // 2. Matching ROM hashes -> mediator starts both peers with their respective slot & initial saves
+    host.sendJson({
+      type: 'LINK_CABLE_READY',
+      ready: true,
+      romHash: 'hash-quetzal-v8',
+      romTitle: 'Pokémon Quetzal',
+      saveBase64: 'U1NBVkUx'
+    });
+    guest.sendJson({
+      type: 'LINK_CABLE_READY',
+      ready: true,
+      romHash: 'hash-quetzal-v8',
+      romTitle: 'Pokémon Quetzal',
+      saveBase64: 'U1NBVkUy'
+    });
+
+    const p1Start = await host.nextMessage((m) => m.type === 'LINK_SESSION_START');
+    const p2Start = await guest.nextMessage((m) => m.type === 'LINK_SESSION_START');
+    assert.equal(p1Start.yourSlot, 1);
+    assert.equal(p2Start.yourSlot, 2);
+    assert.equal(p1Start.sessionId, p2Start.sessionId);
+    assert.equal(p1Start.p1SaveBase64, 'U1NBVkUx');
+    assert.equal(p1Start.p2SaveBase64, 'U1NBVkUy');
+    assert.equal(p2Start.p1SaveBase64, 'U1NBVkUx');
+    assert.equal(p2Start.p2SaveBase64, 'U1NBVkUy');
+
+    // 3. GBA screen streaming (COOP_STREAM_FRAME) must be ignored completely by server!
     host.sendJson({
       type: 'COOP_STREAM_FRAME',
       console: 'gba',
-      frame: 'data:image/jpeg;base64,QUETZALP1',
+      frame: 'data:image/jpeg;base64,SHOULDNOTRELAY',
       seq: 1
     });
-    const gbaFrame = await guest.nextMessage((m) => m.type === 'COOP_FRAME');
-    assert.equal(gbaFrame.console, 'gba');
-    assert.equal(gbaFrame.frame, 'data:image/jpeg;base64,QUETZALP1');
 
-    // Guest can switch active viewport to Tela P2
-    guest.sendJson({ type: 'COOP_LINK_STATE', activePlayer: 2 });
-    const viewSwitched = await host.nextMessage(
-      (m) => m.type === 'ROOM_STATE' && m.event?.kind === 'LINK_CABLE_UPDATED' && m.room.storyCoop?.linkCable?.activePlayer === 2
+    // 4. Bidirectional LINK_INPUT & LINK_FRAME_SYNC relay (P1 <-> P2)
+    host.sendJson({ type: 'LINK_INPUT', sessionId: p1Start.sessionId, frame: 10, button: 'Start', state: 'down', seq: 1 });
+    const p2GotP1Input = await guest.nextMessage((m) => m.type === 'LINK_REMOTE_INPUT');
+    assert.equal(p2GotP1Input.slot, 1);
+    assert.equal(p2GotP1Input.frame, 10);
+    assert.equal(p2GotP1Input.button, 'Start');
+    assert.equal(p2GotP1Input.state, 'down');
+
+    guest.sendJson({ type: 'LINK_INPUT', sessionId: p2Start.sessionId, frame: 12, button: 'A', state: 'down', seq: 1 });
+    const p1GotP2Input = await host.nextMessage((m) => m.type === 'LINK_REMOTE_INPUT');
+    assert.equal(p1GotP2Input.slot, 2);
+    assert.equal(p1GotP2Input.frame, 12);
+    assert.equal(p1GotP2Input.button, 'A');
+    assert.equal(p1GotP2Input.state, 'down');
+
+    // Confirm no COOP_FRAME leaked to guest
+    assert.equal(
+      guest.received.some((m) => m.type === 'COOP_FRAME'),
+      false,
+      'Servidor não deve transmitir frames de vídeo GBA'
     );
-    assert.equal(viewSwitched.room.storyCoop.linkCable.activePlayer, 2);
 
-    guest.sendJson({ type: 'COOP_LINK_INPUT', button: 'A', state: 'down' });
-    const remoteBtn = await host.nextMessage((m) => m.type === 'COOP_LINK_REMOTE_INPUT');
-    assert.equal(remoteBtn.button, 'A');
-    assert.equal(remoteBtn.state, 'down');
-    assert.equal(remoteBtn.fromPlayerId, 'qz-guest');
+    guest.sendJson({ type: 'LINK_FRAME_SYNC', sessionId: p2Start.sessionId, frame: 30 });
+    const syncMsg = await host.nextMessage((m) => m.type === 'LINK_REMOTE_FRAME_SYNC');
+    assert.equal(syncMsg.slot, 2);
+    assert.equal(syncMsg.frame, 30);
 
-    // Host stops Cabo Link -> Guest receives COOP_STREAM_ENDED and Host receives COOP_RELEASE_ALL
-    host.sendJson({ type: 'COOP_LINK_STATE', active: false, activePlayer: 1 });
-    const releaseAll = await host.nextMessage((m) => m.type === 'COOP_RELEASE_ALL');
-    assert.equal(releaseAll.type, 'COOP_RELEASE_ALL');
-    const linkStopped = await guest.nextMessage((m) => m.type === 'COOP_STREAM_ENDED');
-    assert.equal(linkStopped.type, 'COOP_STREAM_ENDED');
+    // 5. Either peer (Guest/P2) can stop Cabo Link -> P1 receives LINK_SESSION_ENDED
+    guest.sendJson({ type: 'LINK_CABLE_STOP' });
+    const endedOnP1 = await host.nextMessage((m) => m.type === 'LINK_SESSION_ENDED');
+    assert.equal(endedOnP1.reason, 'stopped');
+    assert.equal(endedOnP1.byPlayerName, 'Misty');
 
-    // Re-enable Cabo Link and verify Guest disconnect releases held P2 keys on Host
-    host.sendJson({ type: 'COOP_LINK_STATE', active: true, activePlayer: 1 });
-    await guest.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.storyCoop?.linkCable?.active === true);
+    // 6. Reconnect and verify partner disconnect notifies surviving peer
+    host.sendJson({ type: 'LINK_CABLE_READY', ready: true, romHash: 'hash-quetzal-v8', romTitle: 'Pokémon Quetzal' });
+    guest.sendJson({ type: 'LINK_CABLE_READY', ready: true, romHash: 'hash-quetzal-v8', romTitle: 'Pokémon Quetzal' });
+    await host.nextMessage((m) => m.type === 'LINK_SESSION_START');
+    await guest.nextMessage((m) => m.type === 'LINK_SESSION_START');
     guest.close();
-    const guestDropRelease = await host.nextMessage((m) => m.type === 'COOP_RELEASE_ALL');
-    assert.equal(guestDropRelease.type, 'COOP_RELEASE_ALL');
+    const dropEnded = await host.nextMessage((m) => m.type === 'LINK_SESSION_ENDED');
+    assert.equal(dropEnded.reason, 'partner_disconnected');
 
-    // Host erases save -> RESET_RUN_RECORDS wipes routes, party, badges, and progressSync
+    // 7. Host erases save -> RESET_RUN_RECORDS wipes routes, party, badges, and progressSync
     host.sendJson({ type: 'RESET_RUN_RECORDS', clearGroup: true, reason: 'save_erased' });
     const resetMsg = await host.nextMessage(
       (m) => m.type === 'ROOM_STATE' && m.event?.kind === 'RUN_RECORDS_RESET'

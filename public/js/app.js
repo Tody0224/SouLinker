@@ -6,6 +6,7 @@ import {
   isNdsGameVersion
 } from './data/routes-gen5.js';
 import { GBA_BUTTON_LIST, MgbaBridge } from './emulator/mgba-bridge.js';
+import { LinkCableSyncController } from './emulator/link-cable-sync.js';
 import { NDS_BUTTON_LIST, NdsBridge } from './emulator/nds-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen5MemoryMonitor } from './emulator/gen5-memory.js';
@@ -75,6 +76,30 @@ function escapeHtml(text) {
     .replace(/'/g, '&#39;');
 }
 
+function uint8ToBase64(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length === 0) return '';
+  let binary = '';
+  const chunkSize = 0x8000;
+  for (let i = 0; i < bytes.length; i += chunkSize) {
+    binary += String.fromCharCode(...bytes.subarray(i, i + chunkSize));
+  }
+  return btoa(binary);
+}
+
+function base64ToUint8(b64) {
+  if (typeof b64 !== 'string' || !b64) return null;
+  try {
+    const binary = atob(b64);
+    const out = new Uint8Array(binary.length);
+    for (let i = 0; i < binary.length; i++) {
+      out[i] = binary.charCodeAt(i);
+    }
+    return out;
+  } catch {
+    return null;
+  }
+}
+
 class SoulLinkApp {
   constructor() {
     this.playerId = localStorage.getItem('sl_player_id') || `trainer-${Math.random().toString(36).slice(2, 8)}`;
@@ -116,9 +141,8 @@ class SoulLinkApp {
     this._lastDoubleBattleActive = false;
     this._coopGuestTopImg = new Image();
     this._coopGuestBottomImg = new Image();
-    this._coopGuestGbaCtx = null;
-    this._gbaCanvasReplacedForStream = false;
-    this._lastLinkCableActive = false;
+    this._linkStartTimer = null;
+    this._linkPendingSessionId = '';
     this.partnerRawParty = null;
     this._lastRawPartySig = '';
     this._lastStoryProgressSig = '';
@@ -198,6 +222,20 @@ class SoulLinkApp {
       onVolumeChange: (volume, muted) => this.updateVolumeUi(volume, muted),
       onKeymapChange: () => {}
     });
+    this.linkSync = new LinkCableSyncController({
+      applyButton: (slot, btn, state) => this.bridge.sendRemoteButtonToPlayer(slot, btn, state),
+      sendInput: (evt) => {
+        if (this.socket?.connected) {
+          this.socket.send({ type: 'LINK_INPUT', ...evt });
+        }
+      },
+      sendFrameSync: (evt) => {
+        if (this.socket?.connected) {
+          this.socket.send({ type: 'LINK_FRAME_SYNC', ...evt });
+        }
+      },
+      setTargetFps: (fps) => this.bridge.setLinkTargetFps(fps)
+    });
     this.monitor = new Gen3MemoryMonitor(this.bridge, 'emerald');
 
     this.ndsBridge = new NdsBridge(
@@ -266,8 +304,16 @@ class SoulLinkApp {
       onCoopBattleFrame: (msg) => this.handleCoopBattleFrame(msg),
       onCoopBattleRemoteInput: (msg) => this.handleCoopBattleRemoteInput(msg),
       onCoopBattleSyncBack: (msg) => this.handleCoopBattleSyncBack(msg),
-      onCoopLinkRemoteInput: (msg) => this.handleCoopLinkRemoteInput(msg),
+      onLinkSessionStart: (msg) => this.handleLinkSessionStart(msg),
+      onLinkSessionEnded: (msg) => this.handleLinkSessionEnded(msg),
+      onLinkRemoteInput: (msg) => this.handleLinkRemoteInput(msg),
+      onLinkRemoteFrameSync: (msg) => this.handleLinkRemoteFrameSync(msg),
       onError: (msg, code) => {
+        if (code === 'LINK_ROM_MISMATCH' || code === 'LINK_ROM_REQUIRED' || code === 'LINK_SAVE_TOO_LARGE') {
+          this.showToast(msg, 'danger');
+          this.renderRightPanel();
+          return;
+        }
         if (code === 'BAD_PASSWORD' && this.pendingEnterRoomCode) {
           const codeToFill = this.pendingEnterRoomCode;
           this.pendingEnterRoomCode = '';
@@ -639,25 +685,8 @@ class SoulLinkApp {
     return this.isSharedSaveStoryCoop() && Boolean(this.getMe()) && !this.getMe()?.isHost;
   }
 
-  isGbaLinkHost() {
-    return Boolean(
-      this.room &&
-        !this.isNdsMode() &&
-        this.isRoomCoop() &&
-        this.getMe()?.isHost &&
-        this.bridge?.linkCableActive
-    );
-  }
-
-  isGbaLinkGuest() {
-    return Boolean(
-      this.room &&
-        !this.isNdsMode() &&
-        this.isRoomCoop() &&
-        this.getMe() &&
-        !this.getMe()?.isHost &&
-        this.room.storyCoop?.linkCable?.active
-    );
+  getRoomLinkCable() {
+    return this.room?.linkCable || this.room?.storyCoop?.linkCable || null;
   }
 
   canLocalControlStoryCoop() {
@@ -1696,6 +1725,9 @@ class SoulLinkApp {
             };
           }
         }
+        if (this.bridge.linkCableActive || this._linkStartTimer) {
+          this._stopPeerLinkCableLocal({ notifyServer: true, reloadSinglePlayer: false });
+        }
         const info = await this.bridge.loadRomFile(file, overrideBytes);
         info.randomizerResult = randResult;
         this.onRomReady(info);
@@ -2133,7 +2165,7 @@ class SoulLinkApp {
   }
 
   pollCoopPose() {
-    if (this.isNdsMode() || this.isGbaLinkGuest() || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
+    if (this.isNdsMode() || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
     if (!this._coopBattleActiveAsPartner) {
       // Aplica Text Speed = FAST e Battle Style = SET já nos primeiros frames do Novo Jogo/Intro
       if (this.bridge.cachedIwramBase !== null || !this.monitor.appliedInitialSetDefault) {
@@ -2249,19 +2281,8 @@ class SoulLinkApp {
     if (ndsHud) ndsHud.classList.add('hidden');
     if (!gbaHud) return;
 
-    if (this.isGbaLinkGuest()) {
-      const scLink = this.room?.storyCoop?.linkCable || {};
-      const hostName = this.room?.players?.find((p) => p.isHost)?.name || 'Host';
-      const viewPlayer = scLink.activePlayer === 2 ? 2 : 1;
-      gbaHud.textContent = this._coopGuestStreaming
-        ? `Cabo Link · Jogando P2 (Tela P${viewPlayer})`
-        : `Cabo Link · Aguardando tela de ${hostName}...`;
-      gbaHud.classList.remove('hidden');
-      return;
-    }
-
     if (this.bridge.linkCableActive) {
-      gbaHud.textContent = `Cabo Link · P${this.bridge.linkActivePlayer || 1}`;
+      gbaHud.textContent = `Cabo Link · Jogador ${this.bridge.linkLocalSlot || 1}`;
       gbaHud.classList.remove('hidden');
       return;
     }
@@ -2336,28 +2357,14 @@ class SoulLinkApp {
       ndsBtn?.classList.remove('hidden');
     }
 
-    if (this.isGbaLinkGuest()) {
-      if (gbaTitle) gbaTitle.textContent = 'Cabo Link · Jogador 2';
-      if (gbaDesc) {
-        gbaDesc.textContent = `Conectado na sessão de ${hostName}. Aguardando transmissão da tela do Cabo Link...`;
-      }
-      gbaBtn?.classList.add('hidden');
-      if (this._coopGuestStreaming) {
-        gbaOverlay?.classList.add('hidden');
-      } else if (!this.isNdsMode()) {
-        gbaOverlay?.classList.remove('hidden');
-      }
-      return;
-    }
-
     if (gbaTitle) {
-      gbaTitle.textContent = this.isGbaDualStoryCoop()
+      gbaTitle.textContent = this.isRoomCoop()
         ? 'Co-op GBA · Pokémon Quetzal (.gba)'
         : 'Carregar ROM de Pokémon (.gba)';
     }
     if (gbaDesc) {
-      gbaDesc.textContent = this.isGbaDualStoryCoop()
-        ? 'Carregue sua ROM Pokémon Quetzal (.gba) para jogar em 2 jogadores via Cabo Link, ou outra ROM .gba para acompanhar as rotas com sua dupla.'
+      gbaDesc.textContent = this.isRoomCoop()
+        ? 'Carregue sua própria ROM do Pokémon Quetzal (.gba). Cada jogador joga na sua tela e o site conecta vocês via Cabo Link.'
         : 'Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.';
     }
     gbaBtn?.classList.remove('hidden');
@@ -2367,9 +2374,9 @@ class SoulLinkApp {
   }
 
   _startStoryCoopStream() {
+    if (!this.isStoryCoopHost()) return;
     if (this._coopStreamTimer) return;
-    const intervalMs = this.isNdsMode() ? 85 : 66;
-    this._coopStreamTimer = setInterval(() => this._captureAndSendStoryCoopFrame(), intervalMs);
+    this._coopStreamTimer = setInterval(() => this._captureAndSendStoryCoopFrame(), 85);
   }
 
   _stopStoryCoopStream({ notify = false } = {}) {
@@ -2377,9 +2384,7 @@ class SoulLinkApp {
       clearInterval(this._coopStreamTimer);
       this._coopStreamTimer = null;
     }
-    const canNotifyStop =
-      this.isStoryCoopHost() || (this.isRoomCoop() && !this.isNdsMode() && Boolean(this.getMe()?.isHost));
-    if (notify && this.socket?.connected && canNotifyStop) {
+    if (notify && this.socket?.connected && this.isStoryCoopHost()) {
       this.socket.send({ type: 'COOP_STREAM_STOP' });
     }
   }
@@ -2408,115 +2413,57 @@ class SoulLinkApp {
   }
 
   _captureAndSendStoryCoopFrame() {
-    if (!(this.isStoryCoopHost() || this.isGbaLinkHost()) || !this.room || document.hidden || !this.socket?.connected) return;
+    if (!this.isStoryCoopHost() || !this.isNdsMode() || !this.room || document.hidden || !this.socket?.connected) return;
     const hasConnectedGuest = (this.room.players || []).some((p) => !p.isHost && p.connected);
     if (!hasConnectedGuest) return;
     if (this.socket.getBufferedAmount() > 96 * 1024) return;
+    if (!this.ndsRomLoaded || !this.ndsBridge.isReady()) return;
 
-    if (this.isNdsMode()) {
-      if (!this.ndsRomLoaded || !this.ndsBridge.isReady()) return;
-      const topFrame = this._encodeCanvasFrame(this.ndsBridge.topCanvas, 256, 192, 0.68);
-      const bottomFrame = this._encodeCanvasFrame(this.ndsBridge.bottomCanvas, 256, 192, 0.68);
-      if (!topFrame || !bottomFrame) return;
-      this._coopStreamSeq++;
-      this.socket.send({
-        type: 'COOP_STREAM_FRAME',
-        console: 'nds',
-        frame: topFrame,
-        bottomFrame,
-        seq: this._coopStreamSeq
-      });
-      return;
-    }
-
-    if (!this.romLoaded || !this.bridge.isReady()) return;
-    const gbaCanvas = document.getElementById('gba-screen') || this.bridge.canvas;
-    const frame = this._encodeCanvasFrame(gbaCanvas, 240, 160, 0.74);
-    if (!frame) return;
+    const topFrame = this._encodeCanvasFrame(this.ndsBridge.topCanvas, 256, 192, 0.68);
+    const bottomFrame = this._encodeCanvasFrame(this.ndsBridge.bottomCanvas, 256, 192, 0.68);
+    if (!topFrame || !bottomFrame) return;
     this._coopStreamSeq++;
     this.socket.send({
       type: 'COOP_STREAM_FRAME',
-      console: 'gba',
-      frame,
+      console: 'nds',
+      frame: topFrame,
+      bottomFrame,
       seq: this._coopStreamSeq
     });
   }
 
   handleCoopFrame(msg) {
-    if (!(this.isStoryCoopGuest() || this.isGbaLinkGuest()) || !msg?.frame) return;
+    if (!this.isStoryCoopGuest() || !this.isNdsMode() || msg?.console !== 'nds' || !msg?.frame) return;
     const wasStreaming = this._coopGuestStreaming;
     this._coopGuestStreaming = true;
 
-    if (msg.console === 'nds') {
-      document.getElementById('nds-rom-overlay')?.classList.add('hidden');
-      document.getElementById('nds-power-led')?.classList.add('active');
-      if (!wasStreaming) {
-        this.updateRoutePanelVisibility(true, true);
-        this.renderRouteMonitor();
-        this.updateCoopHudStatus();
-      }
-      const topCtx = this.ndsBridge.topCtx;
-      const bottomCtx = this.ndsBridge.bottomCtx;
-      if (topCtx && msg.frame) {
-        this._coopGuestTopImg.onload = () => {
-          topCtx.imageSmoothingEnabled = false;
-          topCtx.drawImage(this._coopGuestTopImg, 0, 0, 256, 192);
-        };
-        this._coopGuestTopImg.src = msg.frame;
-      }
-      if (bottomCtx && msg.bottomFrame) {
-        this._coopGuestBottomImg.onload = () => {
-          bottomCtx.imageSmoothingEnabled = false;
-          bottomCtx.drawImage(this._coopGuestBottomImg, 0, 0, 256, 192);
-        };
-        this._coopGuestBottomImg.src = msg.bottomFrame;
-      }
-      return;
-    }
-
-    document.getElementById('rom-overlay')?.classList.add('hidden');
-    document.getElementById('power-led')?.classList.add('active');
+    document.getElementById('nds-rom-overlay')?.classList.add('hidden');
+    document.getElementById('nds-power-led')?.classList.add('active');
     if (!wasStreaming) {
       this.updateRoutePanelVisibility(true, true);
       this.renderRouteMonitor();
       this.updateCoopHudStatus();
     }
-    let gbaCanvas = document.getElementById('gba-screen') || this.bridge.canvas;
-    if (gbaCanvas) {
-      if (!this._coopGuestGbaCtx || this._coopGuestGbaCtx.canvas !== gbaCanvas) {
-        let ctx = gbaCanvas.getContext('2d');
-        if (!ctx) {
-          this.bridge.stopMainLoopSafely();
-          gbaCanvas = this.bridge.getCleanCanvas();
-          this._gbaCanvasReplacedForStream = true;
-          ctx = gbaCanvas?.getContext('2d') || null;
-        }
-        this._coopGuestGbaCtx = ctx;
-      }
-      const ctx = this._coopGuestGbaCtx;
-      if (ctx) {
-        this._coopGuestTopImg.onload = () => {
-          ctx.imageSmoothingEnabled = false;
-          ctx.drawImage(this._coopGuestTopImg, 0, 0, gbaCanvas.width || 240, gbaCanvas.height || 160);
-        };
-        this._coopGuestTopImg.src = msg.frame;
-      }
+    const topCtx = this.ndsBridge.topCtx;
+    const bottomCtx = this.ndsBridge.bottomCtx;
+    if (topCtx && msg.frame) {
+      this._coopGuestTopImg.onload = () => {
+        topCtx.imageSmoothingEnabled = false;
+        topCtx.drawImage(this._coopGuestTopImg, 0, 0, 256, 192);
+      };
+      this._coopGuestTopImg.src = msg.frame;
+    }
+    if (bottomCtx && msg.bottomFrame) {
+      this._coopGuestBottomImg.onload = () => {
+        bottomCtx.imageSmoothingEnabled = false;
+        bottomCtx.drawImage(this._coopGuestBottomImg, 0, 0, 256, 192);
+      };
+      this._coopGuestBottomImg.src = msg.bottomFrame;
     }
   }
 
   handleCoopStreamEnded() {
     this._coopGuestStreaming = false;
-    this._coopGuestGbaCtx = null;
-    if (this.romLoaded && !this.isNdsMode()) {
-      if (this._gbaCanvasReplacedForStream && this.bridge?._lastRomFile) {
-        this._gbaCanvasReplacedForStream = false;
-        this.bridge.loadRomFile(this.bridge._lastRomFile, this.bridge._lastRomBytes).catch(() => {});
-      } else if (this.bridge?.isPaused) {
-        this.bridge.resume();
-      }
-    } else {
-      this._gbaCanvasReplacedForStream = false;
-    }
     this._updateStoryCoopRomOverlays();
     this.updateCoopHudStatus();
     this.renderRightPanel();
@@ -2535,15 +2482,6 @@ class SoulLinkApp {
         this._coopRemoteHeldButtons.delete(btn);
         this.ndsBridge.releaseButton(btn, { bypassOverride: true });
       }
-    } else {
-      if (!this.bridge.isReady()) return;
-      if (isDown) {
-        this._coopRemoteHeldButtons.add(btn);
-        this.bridge.pressGbaButton(btn);
-      } else {
-        this._coopRemoteHeldButtons.delete(btn);
-        this.bridge.releaseGbaButton(btn);
-      }
     }
   }
 
@@ -2556,10 +2494,6 @@ class SoulLinkApp {
     for (const btn of Array.from(this._coopRemoteHeldButtons)) {
       if (this.isNdsMode()) {
         this.ndsBridge.releaseButton(btn, { bypassOverride: true });
-      } else if (this.bridge?.linkCableActive) {
-        this.bridge.sendRemoteButtonToPlayer(2, btn, 'up');
-      } else {
-        this.bridge.releaseGbaButton(btn);
       }
     }
     this._coopRemoteHeldButtons.clear();
@@ -2571,26 +2505,8 @@ class SoulLinkApp {
   syncStoryCoopMode() {
     const isGuest = this.isStoryCoopGuest();
     const isHost = this.isStoryCoopHost();
-    const isGbaLinkGuest = this.isGbaLinkGuest();
-    const isGbaLinkHost = this.isGbaLinkHost();
 
-    if (isGbaLinkGuest) {
-      this._stopStoryCoopStream({ notify: false });
-      if (this.romLoaded && this.bridge.isReady() && !this.bridge.isPaused) {
-        this.bridge.pause();
-      }
-      this.bridge.onInputOverride = (btn, state) => {
-        if (!this.socket?.connected) return;
-        this.socket.send({ type: 'COOP_LINK_INPUT', button: btn, state });
-      };
-      this.ndsBridge.onInputOverride = null;
-      this.ndsBridge.onTouchOverride = null;
-    } else if (isGbaLinkHost) {
-      this.bridge.onInputOverride = null;
-      this.ndsBridge.onInputOverride = null;
-      this.ndsBridge.onTouchOverride = null;
-      this._startStoryCoopStream();
-    } else if (isGuest) {
+    if (isGuest) {
       this._stopStoryCoopStream({ notify: false });
       const sendGuestButton = (btn, state) => {
         if (!this.socket?.connected) return;
@@ -2620,21 +2536,12 @@ class SoulLinkApp {
     } else {
       this._stopStoryCoopStream({ notify: false });
       this._coopGuestStreaming = false;
-      this._coopGuestGbaCtx = null;
       this.ndsBridge.onInputOverride = null;
       this.ndsBridge.onTouchOverride = null;
-      if (!this._coopBattleActiveAsLeader && !this._coopBattleActiveAsPartner) {
+      if (this.bridge.linkCableActive && this.linkSync.active) {
+        this.bridge.onInputOverride = (btn, state) => this.linkSync.handleLocalInput(btn, state);
+      } else if (!this._coopBattleActiveAsLeader && !this._coopBattleActiveAsPartner) {
         this.bridge.onInputOverride = null;
-      }
-      if (this.romLoaded && !this.isNdsMode()) {
-        if (this._gbaCanvasReplacedForStream && this.bridge?._lastRomFile) {
-          this._gbaCanvasReplacedForStream = false;
-          this.bridge.loadRomFile(this.bridge._lastRomFile, this.bridge._lastRomBytes).catch(() => {});
-        } else if (this.bridge?.isPaused) {
-          this.bridge.resume();
-        }
-      } else {
-        this._gbaCanvasReplacedForStream = false;
       }
     }
 
@@ -2986,7 +2893,7 @@ class SoulLinkApp {
     if (notify && this.socket?.connected) {
       this.socket.send({ type: 'COOP_BATTLE_END', partnerUpdates: [] });
     }
-    if (!this.isSharedSaveStoryCoop() && !this.isGbaLinkGuest() && this.bridge) {
+    if (!this.isSharedSaveStoryCoop() && !this.bridge?.linkCableActive && this.bridge) {
       this.bridge.onInputOverride = null;
     }
     this.syncGbaDualCoopUi();
@@ -3284,7 +3191,7 @@ class SoulLinkApp {
       return;
     }
 
-    if (!this.romLoaded || !this.bridge.isReady() || this.isGbaLinkGuest()) return;
+    if (!this.romLoaded || !this.bridge.isReady()) return;
     if (this.isGbaDualStoryCoop() && this._coopBattleActiveAsPartner) return;
     if (this.bridge.detectedLayout?.version && this.bridge.detectedLayout.version !== this.monitor.gameVersion) {
       this.monitor.setGameVersion(this.bridge.detectedLayout.version);
@@ -3524,27 +3431,6 @@ class SoulLinkApp {
       );
     }
 
-    if (this.isGbaLinkHost()) {
-      const targetPlayer = room.storyCoop?.linkCable?.activePlayer;
-      if ((targetPlayer === 1 || targetPlayer === 2) && targetPlayer !== this.bridge.linkActivePlayer) {
-        if (this.bridge.setLinkActivePlayer(targetPlayer)) {
-          this.monitor.resetTracking();
-        }
-      }
-    }
-
-    const prevLinkActive = Boolean(this._lastLinkCableActive);
-    const nextLinkActive = Boolean(room.storyCoop?.linkCable?.active);
-    this._lastLinkCableActive = nextLinkActive;
-    if (evt?.kind === 'LINK_CABLE_UPDATED' && me && !me.isHost && !this.isNdsMode()) {
-      if (!prevLinkActive && nextLinkActive) {
-        this.showToast('Cabo Link iniciado pelo Host! Use seus controles para comandar o Jogador 2 (P2).', 'info');
-      } else if (prevLinkActive && !nextLinkActive) {
-        this.handleCoopStreamEnded();
-        this.showToast('Cabo Link encerrado pelo Host.', 'info');
-      }
-    }
-
     this.syncStoryCoopMode();
     this.renderRouteMonitor();
     this.renderRightPanel();
@@ -3569,69 +3455,145 @@ class SoulLinkApp {
     this.getActiveBridge()?.canvas?.focus();
   }
 
-  handleCoopLinkRemoteInput(msg) {
-    if (!this.bridge.linkCableActive || !msg?.button) return;
-    const btn = msg.button;
-    const state = msg.state === 'down' ? 'down' : 'up';
-    if (state === 'down') {
-      this._coopRemoteHeldButtons.add(btn);
-    } else {
-      this._coopRemoteHeldButtons.delete(btn);
+  _stopPeerLinkCableLocal({ notifyServer = false, reloadSinglePlayer = true } = {}) {
+    if (this._linkStartTimer) {
+      clearTimeout(this._linkStartTimer);
+      this._linkStartTimer = null;
     }
-    this.bridge.sendRemoteButtonToPlayer(2, btn, state);
-  }
+    this._linkPendingSessionId = '';
 
-  toggleLinkCableSession() {
-    if (this.isNdsMode()) return;
-    if (this.room && !this.getMe()?.isHost) return;
-    if (!this.romLoaded || !this.bridge.isReady()) {
-      this.showToast('Carregue sua ROM .gba primeiro.', 'warning');
-      return;
-    }
-    if (this.bridge.linkCableActive) {
-      this.handleCoopReleaseAll();
-      this._stopStoryCoopStream({ notify: true });
-      this.bridge.stopLinkCableSession({ reloadSinglePlayer: true });
+    const wasActive = Boolean(this.bridge.linkCableActive);
+    this.linkSync.reset({ releaseHeld: wasActive });
+
+    if (wasActive) {
+      this.bridge.onInputOverride = null;
+      this.bridge.stopLinkCableSession({ reloadSinglePlayer });
       this.monitor.resetTracking();
-      this.socket?.send({ type: 'COOP_LINK_STATE', active: false, activePlayer: 1 });
-      this.showToast('Cabo Link encerrado.', 'info');
-    } else {
-      if (!this.bridge.isLinkCableSupported()) {
-        this.showToast('Cabo Link indisponível nesta sessão do navegador.', 'warning');
-        return;
-      }
-      const res = this.bridge.startLinkCableSession();
-      if (!res?.started) {
-        this.showToast('Não foi possível iniciar o Cabo Link nesta ROM.', 'danger');
-        return;
-      }
-      this.monitor.resetTracking();
-      this.socket?.send({
-        type: 'COOP_LINK_STATE',
-        active: true,
-        activePlayer: res.activePlayer || 1,
-        romTitle: this.romCatalog?.header?.gameName || this.bridge.romName || ''
-      });
-      this.showToast('Cabo Link iniciado! Abra Start → Multiplayer nos dois controles.', 'info');
     }
+
+    if (notifyServer && this.socket?.connected) {
+      this.socket.send({ type: 'LINK_CABLE_STOP' });
+    }
+
     this.syncStoryCoopMode();
     this.renderRightPanel();
   }
 
-  switchLinkActivePlayer(playerNum) {
-    const target = playerNum === 2 ? 2 : 1;
-    if (this.isGbaLinkGuest()) {
-      if (this.socket?.connected) {
-        this.socket.send({ type: 'COOP_LINK_STATE', activePlayer: target });
-      }
+  toggleLinkCableSession() {
+    if (this.isNdsMode()) return;
+    if (this.bridge.linkCableActive || this._linkStartTimer) {
+      this._stopPeerLinkCableLocal({ notifyServer: true, reloadSinglePlayer: true });
+      this.showToast('Cabo Link desconectado. Seu jogo continua salvo localmente.', 'info');
       return;
     }
-    if (!this.bridge.linkCableActive) return;
-    if (this.bridge.setLinkActivePlayer(target)) {
+
+    const lc = this.getRoomLinkCable();
+    const iAmReady = Array.isArray(lc?.readyPlayerIds) && lc.readyPlayerIds.includes(this.playerId);
+    if (iAmReady) {
+      if (this.socket?.connected) {
+        this.socket.send({ type: 'LINK_CABLE_READY', ready: false });
+      }
+      this.showToast('Conexão do Cabo Link cancelada.', 'info');
+      return;
+    }
+
+    if (!this.romLoaded || !this.bridge.isReady()) {
+      this.showToast('Carregue sua ROM do Pokémon Quetzal primeiro.', 'warning');
+      return;
+    }
+    if (!this.bridge.isLinkCableSupported()) {
+      this.showToast('Cabo Link indisponível nesta sessão do navegador.', 'warning');
+      return;
+    }
+    if (!this.socket?.connected || !this.room) {
+      this.showToast('Entre em uma sala conectada para usar o Cabo Link.', 'warning');
+      return;
+    }
+
+    const saveBytes = this.bridge.readLocalSaveBytes();
+    const saveBase64 = uint8ToBase64(saveBytes);
+    this.socket.send({
+      type: 'LINK_CABLE_READY',
+      ready: true,
+      romHash: this.bridge.romHash || '',
+      romTitle: this.romCatalog?.header?.gameName || this.bridge.romName || '',
+      saveBase64
+    });
+    this.showToast('Pronto no Cabo Link! Aguardando seu parceiro conectar...', 'info');
+  }
+
+  handleLinkSessionStart(msg) {
+    if (this.isNdsMode() || !msg?.sessionId) return;
+    if (!this.romLoaded || !this.bridge.isReady()) {
+      this.socket?.send({ type: 'LINK_CABLE_STOP' });
+      this.showToast('Carregue sua ROM antes de iniciar o Cabo Link.', 'warning');
+      return;
+    }
+
+    if (this._linkStartTimer) {
+      clearTimeout(this._linkStartTimer);
+      this._linkStartTimer = null;
+    }
+    this.linkSync.reset({ releaseHeld: false });
+
+    const slot = msg.yourSlot === 2 ? 2 : 1;
+    const p1SaveBytes = msg.p1SaveBase64 ? base64ToUint8(msg.p1SaveBase64) : null;
+    const p2SaveBytes = msg.p2SaveBase64 ? base64ToUint8(msg.p2SaveBase64) : null;
+    const delayMs = Math.max(0, Math.min(2000, Number(msg.startDelayMs) || 0));
+    const inputDelayFrames = Number.isFinite(Number(msg.inputDelayFrames)) ? Number(msg.inputDelayFrames) : 3;
+    const sessionId = msg.sessionId;
+    this._linkPendingSessionId = sessionId;
+
+    this.renderRightPanel();
+
+    this._linkStartTimer = setTimeout(() => {
+      this._linkStartTimer = null;
+      if (this._linkPendingSessionId !== sessionId || !this.romLoaded || !this.bridge.isReady()) return;
+
+      const res = this.bridge.startLinkCableSession({
+        localSlot: slot,
+        p1SaveBytes,
+        p2SaveBytes,
+        onVideoFrameEnded: () => this.linkSync.onCoreVideoFrameEnded({ callbacksPerStep: 2 })
+      });
+
+      if (!res?.started) {
+        this._linkPendingSessionId = '';
+        this.socket?.send({ type: 'LINK_CABLE_STOP' });
+        this.showToast('Não foi possível conectar o Cabo Link nesta ROM.', 'danger');
+        this.renderRightPanel();
+        return;
+      }
+
+      this.linkSync.start(sessionId, { localSlot: slot, inputDelayFrames });
+      this.bridge.onInputOverride = (btn, state) => this.linkSync.handleLocalInput(btn, state);
       this.monitor.resetTracking();
-      this.socket?.send({ type: 'COOP_LINK_STATE', active: true, activePlayer: target });
       this.updateCoopHudStatus();
       this.renderRightPanel();
+      this.showToast(
+        `Cabo Link conectado! Você é o Jogador ${slot}. No jogo, abra Start → Multiplayer.`,
+        'info'
+      );
+    }, delayMs);
+  }
+
+  handleLinkRemoteInput(msg) {
+    this.linkSync.handleRemoteInput(msg);
+  }
+
+  handleLinkRemoteFrameSync(msg) {
+    this.linkSync.handleRemoteFrameSync(msg);
+  }
+
+  handleLinkSessionEnded(msg) {
+    const wasActiveOrPending = Boolean(this.bridge.linkCableActive || this._linkStartTimer || this._linkPendingSessionId);
+    this._stopPeerLinkCableLocal({ notifyServer: false, reloadSinglePlayer: true });
+    if (wasActiveOrPending) {
+      const reasonText =
+        msg?.reason === 'partner_disconnected'
+          ? 'Cabo Link encerrado porque seu parceiro desconectou.'
+          : `${msg?.byPlayerName || 'Seu parceiro'} desconectou o Cabo Link.`;
+      this.showToast(`${reasonText} Seu progresso continua salvo no seu jogo.`, 'info');
     }
   }
 
@@ -3782,9 +3744,8 @@ class SoulLinkApp {
         return true;
       }
 
-      if (this.bridge.linkCableActive) {
-        this.bridge.stopLinkCableSession({ reloadSinglePlayer: false });
-        this.socket?.send({ type: 'COOP_LINK_STATE', active: false, activePlayer: 1 });
+      if (this.bridge.linkCableActive || this._linkStartTimer) {
+        this._stopPeerLinkCableLocal({ notifyServer: true, reloadSinglePlayer: false });
       }
       this._cleanupGbaCoopBattleLocal({ restoreParty: false, notify: true });
 
@@ -4343,57 +4304,96 @@ class SoulLinkApp {
         const sc = this.room.storyCoop || {};
 
         if (!this.isNdsMode()) {
-          const isHost = Boolean(me?.isHost || !this.room);
-          const isQuetzal = Boolean(this.romCatalog?.header?.isQuetzal);
-          const scLink = sc.linkCable || {};
+          const scLink = this.getRoomLinkCable() || {};
+          const readyIds = Array.isArray(scLink.readyPlayerIds) ? scLink.readyPlayerIds : [];
           const linkActive = Boolean(this.bridge.linkCableActive || scLink.active);
-          if (!isQuetzal && !linkActive && !this.isStoryCoopRoom()) return '';
+          const linkConnecting = Boolean(this._linkStartTimer && !this.bridge.linkCableActive);
+          const iAmReady = readyIds.includes(this.playerId);
+          const partnerReady = readyIds.some((id) => id !== this.playerId);
+          const mySlot = this.bridge.linkCableActive
+            ? (this.bridge.linkLocalSlot === 2 ? 2 : 1)
+            : scLink.p2PlayerId === this.playerId
+              ? 2
+              : 1;
 
-          const activePlayer = (this.bridge.linkCableActive ? this.bridge.linkActivePlayer : scLink.activePlayer) === 2 ? 2 : 1;
-          const toggleLabel = linkActive ? 'Encerrar Cabo Link' : 'Iniciar Cabo Link (2P)';
-          const statusLabel = linkActive
-            ? (isHost ? `Ativo · Tela P${activePlayer}` : 'Conectado · P2')
-            : (isQuetzal ? 'Quetzal detectado' : (isHost ? 'Aguardando ROM' : 'Aguardando Host'));
+          const playersList = this.room.players || [];
+          const hashes = playersList.map((p) => p.romHash).filter(Boolean);
+          const romMismatch = hashes.length >= 2 && new Set(hashes).size > 1;
+
+          let statusLabel = 'Carregue sua ROM';
+          let statusWaiting = true;
+          if (linkActive) {
+            statusLabel = `Conectado · P${mySlot}`;
+            statusWaiting = false;
+          } else if (linkConnecting) {
+            statusLabel = 'Conectando...';
+            statusWaiting = false;
+          } else if (iAmReady) {
+            statusLabel = 'Aguardando parceiro';
+            statusWaiting = true;
+          } else if (partnerReady) {
+            statusLabel = 'Parceiro pronto';
+            statusWaiting = false;
+          } else if (this.romLoaded) {
+            statusLabel = 'Pronto';
+            statusWaiting = false;
+          }
+
+          let btnLabel = 'Conectar Cabo Link';
+          let btnClass = '';
+          let btnDisabled = !this.romLoaded;
+          if (linkActive || linkConnecting) {
+            btnLabel = 'Desconectar Cabo Link';
+            btnClass = 'in-battle';
+            btnDisabled = false;
+          } else if (iAmReady) {
+            btnLabel = 'Cancelar Espera';
+            btnClass = '';
+            btnDisabled = false;
+          }
+
+          const playersRows = playersList
+            .map((p) => {
+              const isP1 = linkActive && scLink.p1PlayerId === p.id;
+              const isP2 = linkActive && scLink.p2PlayerId === p.id;
+              const isReady = readyIds.includes(p.id);
+              const stateText = isP1
+                ? 'P1 Conectado'
+                : isP2
+                  ? 'P2 Conectado'
+                  : isReady
+                    ? 'Pronto'
+                    : p.romHash
+                      ? 'ROM carregada'
+                      : 'Sem ROM';
+              return `
+                <div class="story-coop-meta-row">
+                  <span>${escapeHtml(p.name)}${p.id === this.playerId ? ' (você)' : ''}</span>
+                  <span>${escapeHtml(stateText)}</span>
+                </div>
+              `;
+            })
+            .join('');
 
           return `
             <section class="story-coop-card" data-testid="link-cable-panel">
               <div class="story-coop-head">
                 <span class="story-coop-title">Cabo Link · Quetzal</span>
-                <span class="story-coop-live-tag ${linkActive ? '' : 'is-waiting'}">${escapeHtml(statusLabel)}</span>
+                <span class="story-coop-live-tag ${statusWaiting ? 'is-waiting' : ''}">${escapeHtml(statusLabel)}</span>
               </div>
+              ${playersRows}
               ${
-                isHost
-                  ? `<button
-                      type="button"
-                      class="story-coop-arm-btn ${linkActive ? 'in-battle' : ''}"
-                      data-link-cable-toggle="1"
-                      ${!this.romLoaded ? 'disabled' : ''}
-                    >${escapeHtml(toggleLabel)}</button>`
-                  : `<p class="story-coop-hint">${
-                      linkActive
-                        ? 'Você está conectado como <strong>Jogador 2 (P2)</strong>. Seus botões controlam o segundo personagem ao vivo!'
-                        : 'Aguardando o Host carregar a ROM Pokémon Quetzal e iniciar o Cabo Link.'
-                    }</p>`
-              }
-              ${
-                linkActive
-                  ? `
-                    <div class="story-coop-mode-group">
-                      <button
-                        type="button"
-                        class="story-coop-mode-btn ${activePlayer === 1 ? 'active' : ''}"
-                        data-link-player="1"
-                      >Tela P1</button>
-                      <button
-                        type="button"
-                        class="story-coop-mode-btn ${activePlayer === 2 ? 'active' : ''}"
-                        data-link-player="2"
-                      >Tela P2</button>
-                    </div>
-                  `
+                romMismatch
+                  ? '<p class="story-coop-hint" style="color: var(--danger);">As duas ROMs carregadas parecem diferentes. Use o mesmo arquivo do Pokémon Quetzal.</p>'
                   : ''
               }
-              <p class="story-coop-hint">No jogo, abra <strong>Start → Multiplayer</strong> para jogar no mesmo mapa com personagens e saves separados.</p>
+              <button
+                type="button"
+                class="story-coop-arm-btn ${btnClass}"
+                data-link-cable-toggle="1"
+                ${btnDisabled ? 'disabled' : ''}
+              >${escapeHtml(btnLabel)}</button>
+              <p class="story-coop-hint">Cada jogador carrega sua própria ROM e joga na sua tela. Depois que os dois conectarem o Cabo Link, abra <strong>Start → Multiplayer</strong> no jogo.</p>
             </section>
           `;
         }
@@ -4528,12 +4528,6 @@ class SoulLinkApp {
         container.querySelectorAll('[data-link-cable-toggle]').forEach((btn) => {
           btn.addEventListener('click', () => {
             this.toggleLinkCableSession();
-          });
-        });
-
-        container.querySelectorAll('[data-link-player]').forEach((btn) => {
-          btn.addEventListener('click', () => {
-            this.switchLinkActivePlayer(Number(btn.dataset.linkPlayer));
           });
         });
 

@@ -457,6 +457,7 @@ export class MgbaBridge {
     this._lastRomBytes = null;
     this._cleanRomBytes = null;
     this.linkCableActive = false;
+    this.linkLocalSlot = 1;
     this.linkActivePlayer = 1;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
@@ -671,8 +672,9 @@ export class MgbaBridge {
 
   pressGbaButton(gbaBtn) {
     if (this.mode === 'WASM' && this.module) {
-      if (this.linkCableActive && this.linkActivePlayer !== 1) {
-        this.sendRemoteButtonToPlayer(1, gbaBtn, 'down');
+      const localSlot = this.linkLocalSlot === 2 ? 2 : 1;
+      if (this.linkCableActive && this.linkActivePlayer !== localSlot) {
+        this.sendRemoteButtonToPlayer(localSlot, gbaBtn, 'down');
         return;
       }
       try {
@@ -685,8 +687,9 @@ export class MgbaBridge {
 
   releaseGbaButton(gbaBtn) {
     if (this.mode === 'WASM' && this.module) {
-      if (this.linkCableActive && this.linkActivePlayer !== 1) {
-        this.sendRemoteButtonToPlayer(1, gbaBtn, 'up');
+      const localSlot = this.linkLocalSlot === 2 ? 2 : 1;
+      if (this.linkCableActive && this.linkActivePlayer !== localSlot) {
+        this.sendRemoteButtonToPlayer(localSlot, gbaBtn, 'up');
         return;
       }
       try {
@@ -734,7 +737,7 @@ export class MgbaBridge {
   }
 
   setFastForward(multiplier = 1) {
-    const speed = Math.max(1, Math.min(4, Number(multiplier) || 1));
+    const speed = this.linkCableActive ? 1 : Math.max(1, Math.min(4, Number(multiplier) || 1));
     if (speed > 1) {
       this.preferredFastForwardSpeed = speed;
     }
@@ -877,6 +880,7 @@ export class MgbaBridge {
     this._cleanRomBytes = cleanBytes;
     this._lastRomBytes = bytes;
     this.linkCableActive = false;
+    this.linkLocalSlot = 1;
     this.linkActivePlayer = 1;
     this.romHash = await this.computeSha1(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     this.cachedEwramBase = null;
@@ -1051,7 +1055,86 @@ export class MgbaBridge {
     }
   }
 
-  startLinkCableSession({ romBytesOverride = null } = {}) {
+  readLocalSaveBytes() {
+    if (this.mode !== 'WASM' || !this.module || !this.module.FS) return null;
+    const savName = (this.romName || 'active_rom.gba').replace(/\.(gba|gbc|gb)$/i, '.sav');
+    const slotPath = `/data/saves/link_p${this.linkLocalSlot === 2 ? 2 : 1}.sav`;
+    const candidates = this.linkCableActive
+      ? [slotPath, '/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`]
+      : ['/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`];
+    for (const p of candidates) {
+      try {
+        const data = this.module.FS.readFile(p);
+        if (data && data.length > 0) {
+          return new Uint8Array(data);
+        }
+      } catch {}
+    }
+    return null;
+  }
+
+  persistLinkSlotSave() {
+    if (this.mode !== 'WASM' || !this.module || !this.module.FS) return false;
+    const slot = this.linkLocalSlot === 2 ? 2 : 1;
+    const slotSavePath = `/data/saves/link_p${slot}.sav`;
+    try {
+      const data = this.module.FS.readFile(slotSavePath);
+      if (!data || data.length === 0) return false;
+      this.module.FS.writeFile('/data/saves/active_rom.sav', data);
+      if (typeof this.module.FSSync === 'function') {
+        Promise.resolve(this.module.FSSync()).catch(() => {});
+      }
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  _mergeCoreSettings(patch) {
+    if (!this.module || typeof this.module.setCoreSettings !== 'function') return false;
+    try {
+      const defaults = {
+        frameSkip: 0,
+        baseFpsTarget: 60,
+        rewindBufferCapacity: 600,
+        rewindBufferInterval: 1,
+        highResolutionScale: 1,
+        audioSampleRate: 48000,
+        audioBufferSize: 1024,
+        autoSaveStateTimerIntervalSeconds: 30,
+        allowOpposingDirections: true,
+        videoSync: false,
+        audioSync: false,
+        threadedVideo: false,
+        rewindEnable: false,
+        timestepSync: true,
+        showFpsCounter: false,
+        autoSaveStateEnable: false,
+        restoreAutoSaveStateOnLoad: false
+      };
+      this.module.setCoreSettings({ ...defaults, ...patch });
+      return true;
+    } catch {
+      return false;
+    }
+  }
+
+  setLinkTargetFps(fps) {
+    if (!this.linkCableActive || !this.module || typeof this.module.setCoreSettings !== 'function') {
+      return false;
+    }
+    const clamped = Math.max(30, Math.min(90, Math.round(Number(fps) || 60)));
+    return this._mergeCoreSettings({ baseFpsTarget: clamped });
+  }
+
+  startLinkCableSession({
+    localSlot = 1,
+    p1SaveBytes = undefined,
+    p2SaveBytes = undefined,
+    romBytesOverride = null,
+    onVideoFrameEnded = null,
+    onSaveDataUpdated = null
+  } = {}) {
     if (!this.isLinkCableSupported() || !this.module.FS) {
       return { started: false, reason: 'UNSUPPORTED' };
     }
@@ -1061,12 +1144,17 @@ export class MgbaBridge {
     }
 
     try {
+      const slot = localSlot === 2 ? 2 : 1;
       const fsApi = this.module.FS;
       for (const dir of ['/roms', '/data', '/data/games', '/data/saves']) {
         try {
           if (typeof fsApi.mkdirTree === 'function') fsApi.mkdirTree(dir);
           else fsApi.mkdir(dir);
         } catch {}
+      }
+
+      if (this.fastForwardSpeed > 1) {
+        this.setFastForward(1);
       }
 
       const extMatch = (this.romName || '').match(/\.(gba|gbc|gb)$/i);
@@ -1081,19 +1169,32 @@ export class MgbaBridge {
       fsApi.writeFile(p1RomPath, romBytes);
       fsApi.writeFile(p2RomPath, romBytes);
 
-      // Reaproveita o save atual no slot P1 se ainda não existir link_p1.sav
-      let hasP1Save = false;
-      try {
-        hasP1Save = Boolean(fsApi.stat(p1SavePath));
-      } catch {}
-      if (!hasP1Save) {
+      if (p1SaveBytes instanceof Uint8Array && p1SaveBytes.length > 0) {
+        fsApi.writeFile(p1SavePath, p1SaveBytes);
+      } else if (p1SaveBytes === null) {
+        try { fsApi.unlink(p1SavePath); } catch {}
+      } else {
+        let hasP1Save = false;
         try {
-          const curSave = fsApi.readFile('/data/saves/active_rom.sav');
-          if (curSave && curSave.length > 0) {
-            fsApi.writeFile(p1SavePath, curSave);
-          }
+          hasP1Save = Boolean(fsApi.stat(p1SavePath));
         } catch {}
+        if (!hasP1Save) {
+          try {
+            const curSave = fsApi.readFile('/data/saves/active_rom.sav');
+            if (curSave && curSave.length > 0) {
+              fsApi.writeFile(p1SavePath, curSave);
+            }
+          } catch {}
+        }
       }
+
+      if (p2SaveBytes instanceof Uint8Array && p2SaveBytes.length > 0) {
+        fsApi.writeFile(p2SavePath, p2SaveBytes);
+      } else if (p2SaveBytes === null) {
+        try { fsApi.unlink(p2SavePath); } catch {}
+      }
+
+      this._mergeCoreSettings({ baseFpsTarget: 60 });
 
       const started = this.module.linkLocalStartSession({
         player1: { romPath: p1RomPath, savePath: p1SavePath },
@@ -1105,14 +1206,29 @@ export class MgbaBridge {
       }
 
       this.linkCableActive = true;
-      this.linkActivePlayer = 1;
+      this.linkLocalSlot = slot;
+      this.linkActivePlayer = slot;
+      try {
+        this.module.linkLocalSetActivePlayer(slot);
+      } catch {}
+
+      try {
+        this.module.addCoreCallbacks?.({
+          videoFrameEndedCallback: typeof onVideoFrameEnded === 'function' ? onVideoFrameEnded : null,
+          saveDataUpdatedCallback: () => {
+            this.persistLinkSlotSave();
+            if (typeof onSaveDataUpdated === 'function') onSaveDataUpdated();
+          }
+        });
+      } catch {}
+
       this.cachedEwramBase = null;
       this.cachedIwramBase = null;
       this.detectedLayout = null;
       if (typeof this.module.setVolume === 'function') {
         this.module.setVolume(this.getEffectiveVolume());
       }
-      return { started: true, activePlayer: 1, p1SavePath, p2SavePath };
+      return { started: true, localSlot: slot, activePlayer: slot, p1SavePath, p2SavePath };
     } catch (err) {
       console.warn('[mGBA Link Cable] Erro ao iniciar sessão local:', err);
       return { started: false, reason: err?.message || 'ERROR' };
@@ -1136,6 +1252,15 @@ export class MgbaBridge {
   }
 
   stopLinkCableSession({ reloadSinglePlayer = true } = {}) {
+    if (this.linkCableActive) {
+      this.persistLinkSlotSave();
+    }
+    try {
+      this.module?.addCoreCallbacks?.({
+        videoFrameEndedCallback: null,
+        saveDataUpdatedCallback: null
+      });
+    } catch {}
     if (this.isLinkCableSupported()) {
       try {
         this.module.linkLocalStopSession();
@@ -1143,7 +1268,9 @@ export class MgbaBridge {
         console.warn('[mGBA Link Cable] Erro ao encerrar sessão:', err);
       }
     }
+    this._mergeCoreSettings({ baseFpsTarget: 60 });
     this.linkCableActive = false;
+    this.linkLocalSlot = 1;
     this.linkActivePlayer = 1;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
@@ -1216,7 +1343,10 @@ export class MgbaBridge {
     if (this.mode === 'WASM' && this.module && this.module.FS) {
       try {
         const savName = (this.romName || 'pokemon_emerald.gba').replace(/\.(gba|gbc|gb)$/i, '.sav');
-        const candidates = ['/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`];
+        const slotPath = `/data/saves/link_p${this.linkLocalSlot === 2 ? 2 : 1}.sav`;
+        const candidates = this.linkCableActive
+          ? [slotPath, '/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`]
+          : ['/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`];
         for (const p of candidates) {
           try {
             const data = this.module.FS.readFile(p);
