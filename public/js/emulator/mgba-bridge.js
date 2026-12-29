@@ -486,8 +486,22 @@ function sameNameBytes(a, b) {
  * Essencial no modo Cabo Link (2 núcleos GBA simultâneos no mesmo heap) para impedir
  * que o Jogador 2 leia coordenadas/equipe/localização do núcleo do Jogador 1.
  */
-export function scanAllSaveBlockPairsInHeap(heap, preferredVersion = null, romBytes = null, { deep = false } = {}) {
+export function scanAllSaveBlockPairsInHeap(
+  heap,
+  preferredVersion = null,
+  romBytes = null,
+  { deep = false, maxScanMs = 8 } = {}
+) {
   if (!heap || heap.length < 0x48000 || (heap.byteOffset & 3) !== 0) return [];
+
+  const deadline =
+    typeof performance !== 'undefined' && typeof performance.now === 'function'
+      ? performance.now() + Math.max(1, maxScanMs)
+      : Infinity;
+  const isOutOfTime = () =>
+    deadline !== Infinity &&
+    typeof performance !== 'undefined' &&
+    performance.now() >= deadline;
 
   const layouts = preferredVersion
     ? [
@@ -501,50 +515,6 @@ export function scanAllSaveBlockPairsInHeap(heap, preferredVersion = null, romBy
   const maxEwramBase = heap.length - 0x40000;
   const byEwram = new Map();
   const claimedEwram = new Set();
-
-  const resolveEwramForIwram = (iwramBase, sb1, sb2, storage, layout) => {
-    const limit = u32.length - 2;
-    for (let i = 1; i < limit; i++) {
-      if (u32[i] !== iwramBase) continue;
-      const wramCand = u32[i - 1];
-      if (wramCand > 0 && wramCand <= maxEwramBase && wramCand !== iwramBase && (wramCand & 3) === 0) {
-        const romCand = u32[i + 1];
-        const exactRomMatch = romHeaderMatchesAt(heap, romCand, romBytes);
-        if (isValidGen3SaveBlockDataAt(heap, wramCand, sb1, sb2, storage)) {
-          if (exactRomMatch || hasLiveSaveBlockSignal(heap, wramCand, sb2, layout)) {
-            return wramCand;
-          }
-        }
-      }
-    }
-
-    for (const adj of [iwramBase - 0x40000, iwramBase + 0x8000]) {
-      if (
-        adj >= 0 &&
-        adj <= maxEwramBase &&
-        !claimedEwram.has(adj) &&
-        isValidGen3SaveBlockDataAt(heap, adj, sb1, sb2, storage) &&
-        hasLiveSaveBlockSignal(heap, adj, sb2, layout)
-      ) {
-        return adj;
-      }
-    }
-
-    for (const stride of [65536, 4096]) {
-      for (let eBase = 0; eBase <= maxEwramBase; eBase += stride) {
-        if (stride === 4096 && (eBase & 0xffff) === 0) continue;
-        if (eBase === iwramBase || claimedEwram.has(eBase)) continue;
-        if (
-          isValidGen3SaveBlockDataAt(heap, eBase, sb1, sb2, storage) &&
-          hasLiveSaveBlockSignal(heap, eBase, sb2, layout) &&
-          !romHeaderMatchesAt(heap, eBase, romBytes)
-        ) {
-          return eBase;
-        }
-      }
-    }
-    return null;
-  };
 
   const recordCandidate = (iwramBase, ewramBase, sb2, layout) => {
     const sb2Local = ewramBase + (sb2 & 0x03ffff);
@@ -570,7 +540,8 @@ export function scanAllSaveBlockPairsInHeap(heap, preferredVersion = null, romBy
     }
   };
 
-  // Fase 1: páginas alinhadas 64KB / 4KB
+  // Fase 1: coleta barata de candidatos IWRAM em páginas alinhadas 64KB / 4KB
+  const candidates = [];
   for (const stride of [65536, 4096]) {
     for (const layout of layouts) {
       const ptrWordOff = layout.sb1PtrOff >>> 2;
@@ -582,19 +553,101 @@ export function scanAllSaveBlockPairsInHeap(heap, preferredVersion = null, romBy
         const sb2 = u32[idx + 1];
         const storage = u32[idx + 2];
         if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) continue;
+        candidates.push({ iwramBase: base, sb1, sb2, storage, layout, resolved: false });
+        if (candidates.length >= 24) break;
+      }
+      if (candidates.length >= 24) break;
+    }
+    if (candidates.length >= 24) break;
+  }
 
-        const ewramBase = resolveEwramForIwram(base, sb1, sb2, storage, layout);
-        if (ewramBase !== null) {
-          recordCandidate(base, ewramBase, sb2, layout);
+  // 1a) Resolve primeiro por adjacência (O(1) — zero varredura de heap)
+  const unresolvedByIwram = new Map();
+  for (const cand of candidates) {
+    let matchedEwram = null;
+    for (const adj of [cand.iwramBase - 0x40000, cand.iwramBase + 0x8000]) {
+      if (
+        adj >= 0 &&
+        adj <= maxEwramBase &&
+        !claimedEwram.has(adj) &&
+        isValidGen3SaveBlockDataAt(heap, adj, cand.sb1, cand.sb2, cand.storage) &&
+        hasLiveSaveBlockSignal(heap, adj, cand.sb2, cand.layout)
+      ) {
+        matchedEwram = adj;
+        break;
+      }
+    }
+    if (matchedEwram !== null) {
+      cand.resolved = true;
+      recordCandidate(cand.iwramBase, matchedEwram, cand.sb2, cand.layout);
+    } else {
+      let list = unresolvedByIwram.get(cand.iwramBase);
+      if (!list) {
+        list = [];
+        unresolvedByIwram.set(cand.iwramBase, list);
+      }
+      list.push(cand);
+    }
+  }
+
+  // 1b) Se sobrou algum candidato, faz UMA ÚNICA passada O(N) em struct GBAMemory (com orçamento de tempo)
+  if (unresolvedByIwram.size > 0 && !isOutOfTime()) {
+    const limit = u32.length - 2;
+    for (let i = 1; i < limit; i++) {
+      if ((i & 0x3ffff) === 0 && isOutOfTime()) break;
+      const val = u32[i];
+      if (!unresolvedByIwram.has(val)) continue;
+      const wramCand = u32[i - 1];
+      if (wramCand <= 0 || wramCand > maxEwramBase || wramCand === val || (wramCand & 3) !== 0) continue;
+      const romCand = u32[i + 1];
+      const exactRomMatch = romHeaderMatchesAt(heap, romCand, romBytes);
+      const list = unresolvedByIwram.get(val);
+      for (const cand of list) {
+        if (cand.resolved) continue;
+        if (isValidGen3SaveBlockDataAt(heap, wramCand, cand.sb1, cand.sb2, cand.storage)) {
+          if (exactRomMatch || hasLiveSaveBlockSignal(heap, wramCand, cand.sb2, cand.layout)) {
+            cand.resolved = true;
+            recordCandidate(cand.iwramBase, wramCand, cand.sb2, cand.layout);
+          }
+        }
+      }
+      if (list.every((c) => c.resolved)) {
+        unresolvedByIwram.delete(val);
+        if (unresolvedByIwram.size === 0) break;
+      }
+    }
+  }
+
+  // 1c) Fallback barato apenas em páginas alinhadas 64KB / 4KB
+  if (unresolvedByIwram.size > 0 && !isOutOfTime()) {
+    for (const list of unresolvedByIwram.values()) {
+      for (const cand of list) {
+        if (cand.resolved) continue;
+        for (const stride of [65536, 4096]) {
+          for (let eBase = 0; eBase <= maxEwramBase; eBase += stride) {
+            if (stride === 4096 && (eBase & 0xffff) === 0) continue;
+            if (eBase === cand.iwramBase || claimedEwram.has(eBase)) continue;
+            if (
+              isValidGen3SaveBlockDataAt(heap, eBase, cand.sb1, cand.sb2, cand.storage) &&
+              hasLiveSaveBlockSignal(heap, eBase, cand.sb2, cand.layout) &&
+              !romHeaderMatchesAt(heap, eBase, romBytes)
+            ) {
+              cand.resolved = true;
+              recordCandidate(cand.iwramBase, eBase, cand.sb2, cand.layout);
+              break;
+            }
+          }
+          if (cand.resolved) break;
         }
       }
     }
   }
 
-  // Fase 2 (deep): busca completa se ainda não achou os 2 núcleos
-  if (deep && byEwram.size < 2) {
+  // Fase 2 (deep): apenas se explicitamente solicitado e ainda dentro do orçamento de tempo
+  if (deep && byEwram.size < 2 && !isOutOfTime()) {
     const wordLimit = u32.length - 3;
     for (let idx = 0; idx < wordLimit; idx++) {
+      if ((idx & 0x3ffff) === 0 && isOutOfTime()) break;
       const sb1 = u32[idx];
       if (sb1 < 0x02020000 || sb1 > 0x0203e800 || (sb1 & 3) !== 0) continue;
       const sb2 = u32[idx + 1];
@@ -606,11 +659,20 @@ export function scanAllSaveBlockPairsInHeap(heap, preferredVersion = null, romBy
       for (const layout of layouts) {
         const candIwram = bytePos - layout.sb1PtrOff;
         if (candIwram < 0 || candIwram > maxIwramBase || (candIwram & 3) !== 0) continue;
-        const ewramBase = resolveEwramForIwram(candIwram, sb1, sb2, storage, layout);
-        if (ewramBase !== null) {
-          recordCandidate(candIwram, ewramBase, sb2, layout);
+        for (const adj of [candIwram - 0x40000, candIwram + 0x8000]) {
+          if (
+            adj >= 0 &&
+            adj <= maxEwramBase &&
+            !claimedEwram.has(adj) &&
+            isValidGen3SaveBlockDataAt(heap, adj, sb1, sb2, storage) &&
+            hasLiveSaveBlockSignal(heap, adj, sb2, layout)
+          ) {
+            recordCandidate(candIwram, adj, sb2, layout);
+            break;
+          }
         }
       }
+      if (byEwram.size >= 2) break;
     }
   }
 
@@ -1472,6 +1534,8 @@ export class MgbaBridge {
       this.linkCableActive = true;
       this.linkLocalSlot = slot;
       this.linkActivePlayer = slot;
+      this._linkScanBackoffMs = 1200;
+      this.lastScanAt = typeof performance !== 'undefined' && typeof performance.now === 'function' ? performance.now() : 0;
       try {
         this.module.linkLocalSetActivePlayer(slot);
       } catch {}
@@ -1899,7 +1963,8 @@ export class MgbaBridge {
     }
 
     const now = performance.now();
-    if (now - this.lastScanAt < 500) return;
+    const minInterval = this.linkCableActive ? (this._linkScanBackoffMs || 1200) : 500;
+    if (now - this.lastScanAt < minInterval) return;
     this.lastScanAt = now;
 
     if (!this.isCachedEwramValid(heap)) {
@@ -1907,16 +1972,12 @@ export class MgbaBridge {
       this.cachedIwramBase = null;
       this.detectedLayout = null;
 
-      // No Cabo Link existem 2 núcleos GBA no mesmo heap: identifica exatamente o núcleo do slot local
+      // No Cabo Link existem 2 núcleos GBA no mesmo heap: busca leve e com orçamento de tempo
       if (this.linkCableActive) {
-        let pairs = scanAllSaveBlockPairsInHeap(heap, this.preferredGameVersion, this._lastRomBytes, {
-          deep: false
+        const pairs = scanAllSaveBlockPairsInHeap(heap, this.preferredGameVersion, this._lastRomBytes, {
+          deep: false,
+          maxScanMs: 8
         });
-        if (pairs.length < 2) {
-          pairs = scanAllSaveBlockPairsInHeap(heap, this.preferredGameVersion, this._lastRomBytes, {
-            deep: true
-          });
-        }
         const picked = pickLinkCoreRegion(
           pairs,
           this._linkLocalIdentity,
@@ -1927,8 +1988,11 @@ export class MgbaBridge {
           this.cachedEwramBase = picked.ewramBase;
           this.cachedIwramBase = picked.iwramBase;
           this.detectedLayout = picked.layout;
-          return;
+          this._linkScanBackoffMs = 1200;
+        } else {
+          this._linkScanBackoffMs = Math.min(4000, (this._linkScanBackoffMs || 1200) + 800);
         }
+        return;
       }
 
       // 1) Varredura rápida alinhada 64KB/4KB por equipe (1..6 Pokémon)
@@ -1938,9 +2002,9 @@ export class MgbaBridge {
         this.detectedLayout = found.layout;
         this._iwramDeepCursor = 0;
       } else {
-        // 2) Detecção instantânea por SaveBlockPtrs (funciona no Novo Jogo / Intro com 0 Pokémon!)
+        // 2) Detecção rápida por SaveBlockPtrs (deep só em heaps pequenos no single-player)
         const pair = scanSaveBlockPairInHeap(heap, this.preferredGameVersion, this._lastRomBytes, {
-          deep: true
+          deep: heap.length <= 32 * 1024 * 1024
         });
         if (pair) {
           this.cachedEwramBase = pair.ewramBase;
