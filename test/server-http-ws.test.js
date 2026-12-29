@@ -142,7 +142,7 @@ test('HTTP server serves COOP/COEP/CORP headers, health endpoint, WASM gzip, and
   assert.equal(badSprite0.headers['cross-origin-embedder-policy'], 'require-corp');
   assert.equal(badSprite0.headers['cross-origin-resource-policy'], 'cross-origin');
 
-  const badSpriteHigh = await httpRequest('/api/sprite/999');
+  const badSpriteHigh = await httpRequest('/api/sprite/1026');
   assert.equal(badSpriteHigh.statusCode, 404);
   const badSpriteStr = await httpRequest('/api/sprite/pikachu');
   assert.equal(badSpriteStr.statusCode, 404);

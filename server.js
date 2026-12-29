@@ -514,10 +514,10 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const spriteMatch = /^\/api\/sprite\/(\d{1,3})$/.exec(pathname);
+  const spriteMatch = /^\/api\/sprite\/(\d{1,4})$/.exec(pathname);
   if (spriteMatch) {
     const speciesId = Number(spriteMatch[1]);
-    if (!Number.isInteger(speciesId) || speciesId < 1 || speciesId > 649) {
+    if (!Number.isInteger(speciesId) || speciesId < 1 || speciesId > 1025) {
       res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
       res.end('Not Found');
       return;

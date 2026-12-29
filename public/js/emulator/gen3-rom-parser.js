@@ -393,7 +393,58 @@ const SPECIES_NAME_ANCHORS = [
   [129, 'MAGIKARP']
 ];
 
-const CANDIDATE_NAME_STRIDES = [11, 13, 12];
+const CANDIDATE_NAME_STRIDES = [11, 13, 12, 14];
+const MAX_EXPANDED_SPECIES_ID = 1500;
+const MAX_EXPANDED_WILD_SPECIES_ID = 2000;
+
+/**
+ * Detecta se a tabela gSpeciesNames da ROM usa:
+ *  - 'national': ordem direta National Dex (pokeemerald-expansion / Quetzal: Treecko=252, Turtwig=387, Pecharunt=1025)
+ *  - 'legacy': ordem interna clássica da Gen 3 (Treecko=277, Chimecho=411, expandidos 412+ -> 387+)
+ */
+export function detectSpeciesOrdering(rom, offset, stride) {
+  if (!rom || offset < 0 || !stride) return 'legacy';
+
+  const readUpper = (id) => {
+    const start = offset + id * stride;
+    if (start < 0 || start + stride > rom.length) return '';
+    return decodeGbaString(rom.subarray(start, start + stride)).toUpperCase();
+  };
+
+  if (
+    readUpper(252) === 'TREECKO' ||
+    (readUpper(255) === 'TORCHIC' && readUpper(258) === 'MUDKIP')
+  ) {
+    return 'national';
+  }
+  if (
+    readUpper(277) === 'TREECKO' ||
+    (readUpper(280) === 'TORCHIC' && readUpper(283) === 'MUDKIP')
+  ) {
+    return 'legacy';
+  }
+  return 'legacy';
+}
+
+export function mapSpeciesIdForOrdering(internalId, ordering = 'legacy') {
+  const id = Number(internalId) || 0;
+  if (id <= 0 || id > MAX_EXPANDED_WILD_SPECIES_ID) return 0;
+  if (ordering === 'national') return id;
+  const legacyNat = internalToNationalSpeciesId(id);
+  if (legacyNat) return legacyNat;
+  if (id >= 412) return id - 25;
+  return 0;
+}
+
+export function reverseMapSpeciesIdForOrdering(nationalId, ordering = 'legacy') {
+  const id = Number(nationalId) || 0;
+  if (id <= 0 || id > MAX_EXPANDED_WILD_SPECIES_ID) return 0;
+  if (ordering === 'national') return id;
+  const legacyInt = nationalToInternalSpeciesId(id);
+  if (legacyInt) return legacyInt;
+  if (id >= 387) return id + 25;
+  return 0;
+}
 
 function isCleanGbaNameSlot(rom, start, stride) {
   if (start < 0 || start + stride > rom.length) return false;
@@ -524,7 +575,7 @@ export function parseSpeciesNamesFromRom(rom, offset, strideOverride = null) {
     for (const [intIdStr, natId] of Object.entries(GEN3_INTERNAL_TO_NATIONAL)) {
       byInternal[Number(intIdStr)] = SPECIES_NAMES[natId] || `Pokémon #${natId}`;
     }
-    return { byInternal, byNational, extractedFromRom: false, stride: 0 };
+    return { byInternal, byNational, extractedFromRom: false, stride: 0, ordering: 'legacy', maxSpeciesId: 411 };
   };
 
   if (!rom || offset < 0) {
@@ -532,7 +583,7 @@ export function parseSpeciesNamesFromRom(rom, offset, strideOverride = null) {
   }
 
   const stride =
-    strideOverride && strideOverride >= 11 && strideOverride <= 13
+    strideOverride && strideOverride >= 11 && strideOverride <= 14
       ? strideOverride
       : detectSpeciesNameStride(rom, offset);
 
@@ -540,18 +591,45 @@ export function parseSpeciesNamesFromRom(rom, offset, strideOverride = null) {
     return fallbackResult();
   }
 
-  for (let internalId = 1; internalId <= 411; internalId++) {
+  const ordering = detectSpeciesOrdering(rom, offset, stride);
+  let maxSpeciesId = 0;
+  let invalidStreak = 0;
+
+  for (let internalId = 1; internalId <= MAX_EXPANDED_SPECIES_ID; internalId++) {
     const start = offset + internalId * stride;
+    if (start + stride > rom.length) break;
+
     const raw = decodeGbaString(rom.subarray(start, start + stride));
+    const qMarks = (raw.match(/\?/g) || []).length;
+    const isReadable = raw.length >= 2 && qMarks <= 1 && /[A-Za-z]/.test(raw);
+    const hasValidTerm = rom.subarray(start, start + stride).includes(0xff);
+
+    if (!isReadable || !hasValidTerm) {
+      if (internalId > 412) {
+        invalidStreak++;
+        if (invalidStreak >= 20) break;
+      }
+      continue;
+    }
+
+    invalidStreak = 0;
     const formatted = formatSpeciesCase(raw);
-    const natId = internalToNationalSpeciesId(internalId);
-    if (formatted && !formatted.includes('?') && natId) {
+    const natId = mapSpeciesIdForOrdering(internalId, ordering);
+    if (formatted && natId) {
       byInternal[internalId] = formatted;
       byNational[natId] = formatted;
+      if (internalId > maxSpeciesId) maxSpeciesId = internalId;
     }
   }
 
-  return { byInternal, byNational, extractedFromRom: true, stride };
+  return {
+    byInternal,
+    byNational,
+    extractedFromRom: maxSpeciesId > 0,
+    stride,
+    ordering,
+    maxSpeciesId: Math.max(maxSpeciesId, 411)
+  };
 }
 
 function validateWildInfoPtr(rom, ptr, slotCount, { allowExpanded = false } = {}) {
@@ -566,7 +644,7 @@ function validateWildInfoPtr(rom, ptr, slotCount, { allowExpanded = false } = {}
   const tableOff = romPtrToOffset(tablePtr, rom.length);
   if (tableOff < 0 || tableOff + slotCount * 4 > rom.length) return false;
 
-  const maxSpeciesId = allowExpanded ? 1200 : 411;
+  const maxSpeciesId = allowExpanded ? MAX_EXPANDED_WILD_SPECIES_ID : 411;
   let validNonZero = 0;
 
   for (let i = 0; i < slotCount; i++) {
@@ -593,8 +671,8 @@ const KNOWN_VANILLA_WILD_OFFSETS = [
 function isValidWildHeaderEntry(rom, entryOff, { allowExpanded = false } = {}) {
   const mapGroup = rom[entryOff];
   const mapNum = rom[entryOff + 1];
-  const maxGroup = allowExpanded ? 80 : 64;
-  const maxNum = allowExpanded ? 240 : 200;
+  const maxGroup = allowExpanded ? 96 : 64;
+  const maxNum = allowExpanded ? 250 : 200;
   if (mapGroup > maxGroup || mapNum > maxNum) return false;
 
   const landPtr = readU32(rom, entryOff + 4);
@@ -618,7 +696,7 @@ export function validateWildMonHeadersAt(rom, offset, minValidEntries = 2, { all
   let totalChecked = 0;
   let cursor = offset;
 
-  while (cursor + 20 <= rom.length && totalChecked < 512) {
+  while (cursor + 20 <= rom.length && totalChecked < 1024) {
     const mapGroup = rom[cursor];
     if (mapGroup === 0xff) {
       break;
@@ -647,7 +725,9 @@ export function validateWildMonHeadersAt(rom, offset, minValidEntries = 2, { all
  * 3) Offsets vanilla conhecidos (cobre traduções PT-BR/EU com gameCode alterado)
  * 4) Varredura estrutural heurística para ROM hacks profundamente modificadas
  */
-export function findWildMonHeadersOffset(rom, profile) {
+export function findWildMonHeadersOffset(rom, profile, { allowExpanded = false } = {}) {
+  const expanded = Boolean(allowExpanded || rom.length >= 24 * 1024 * 1024);
+
   // 1) Ponteiros indiretos em código (prioridade para Randomizers!)
   if (profile?.wildHeadersPtrSlots) {
     for (const slot of profile.wildHeadersPtrSlots) {
@@ -687,12 +767,12 @@ export function findWildMonHeadersOffset(rom, profile) {
     const partialZeroTerm = rom[pos + 1] === 0xff && pTerm1 === 0 && pTerm2 === 0;
     if (!fullZeroTerm && !partialZeroTerm) continue;
 
-    // Volta de 20 em 20 bytes enquanto forem registros válidos
+    // Volta de 20 em 20 bytes enquanto forem registros válidos (aceitando Gen 4-9 em ROMs expandidas como Quetzal)
     let start = pos;
     let count = 0;
-    while (start >= 20 && count < 512) {
+    while (start >= 20 && count < 1024) {
       const prev = start - 20;
-      if (!isValidWildHeaderEntry(rom, prev, { allowExpanded: false })) {
+      if (!isValidWildHeaderEntry(rom, prev, { allowExpanded: expanded })) {
         break;
       }
       start = prev;
@@ -882,14 +962,14 @@ export function findEmeraldStarterMonOffset(rom, profile) {
   return rodataCandidate !== undefined ? rodataCandidate : candidates[0];
 }
 
-function consolidateSlots(rom, tableOff, probs, namesByNational, startIndex = 0) {
+function consolidateSlots(rom, tableOff, probs, namesByNational, startIndex = 0, speciesMapper = internalToNationalSpeciesId) {
   const bySpecies = new Map();
   for (let i = 0; i < probs.length; i++) {
     const eOff = tableOff + (startIndex + i) * 4;
     const minLv = rom[eOff];
     const maxLv = rom[eOff + 1];
     const internalId = readU16(rom, eOff + 2);
-    const speciesId = internalToNationalSpeciesId(internalId);
+    const speciesId = speciesMapper(internalId);
     if (!speciesId) continue;
 
     const existing = bySpecies.get(speciesId);
@@ -935,9 +1015,15 @@ function mergeMethodEntries(existingList, incomingList) {
 
 /**
  * Extrai todos os encontros selvagens da ROM agrupados por routeId e método
- * (Grama, Água/Surf, Pesca [Old/Good/Super Rod] e Rock Smash).
+ * (Grama, Água/Surf, Pesca [Old/Good/Super Rod] e Rock Smash), suportando gerações 1 a 9.
  */
-export function parseWildEncountersFromRom(rom, headersOffset, gameVersion, namesByNational) {
+export function parseWildEncountersFromRom(
+  rom,
+  headersOffset,
+  gameVersion,
+  namesByNational,
+  speciesMapper = internalToNationalSpeciesId
+) {
   const routesById = {};
   let parsedHeaderCount = 0;
 
@@ -946,7 +1032,7 @@ export function parseWildEncountersFromRom(rom, headersOffset, gameVersion, name
   }
 
   let cursor = headersOffset;
-  while (cursor + 20 <= rom.length && parsedHeaderCount < 512) {
+  while (cursor + 20 <= rom.length && parsedHeaderCount < 1024) {
     const mapGroup = rom[cursor];
     const mapNum = rom[cursor + 1];
     if (mapGroup === 0xff) break;
@@ -985,7 +1071,7 @@ export function parseWildEncountersFromRom(rom, headersOffset, gameVersion, name
       if (tableOff >= 0) {
         bucket.land = mergeMethodEntries(
           bucket.land,
-          consolidateSlots(rom, tableOff, LAND_PROBS, namesByNational)
+          consolidateSlots(rom, tableOff, LAND_PROBS, namesByNational, 0, speciesMapper)
         );
       }
     }
@@ -996,7 +1082,7 @@ export function parseWildEncountersFromRom(rom, headersOffset, gameVersion, name
       if (tableOff >= 0) {
         bucket.water = mergeMethodEntries(
           bucket.water,
-          consolidateSlots(rom, tableOff, WATER_PROBS, namesByNational)
+          consolidateSlots(rom, tableOff, WATER_PROBS, namesByNational, 0, speciesMapper)
         );
       }
     }
@@ -1007,7 +1093,7 @@ export function parseWildEncountersFromRom(rom, headersOffset, gameVersion, name
       if (tableOff >= 0) {
         bucket.rockSmash = mergeMethodEntries(
           bucket.rockSmash,
-          consolidateSlots(rom, tableOff, ROCK_SMASH_PROBS, namesByNational)
+          consolidateSlots(rom, tableOff, ROCK_SMASH_PROBS, namesByNational, 0, speciesMapper)
         );
       }
     }
@@ -1018,15 +1104,15 @@ export function parseWildEncountersFromRom(rom, headersOffset, gameVersion, name
       if (tableOff >= 0) {
         bucket.fishingOld = mergeMethodEntries(
           bucket.fishingOld,
-          consolidateSlots(rom, tableOff, FISHING_RODS[0].probs, namesByNational, FISHING_RODS[0].start)
+          consolidateSlots(rom, tableOff, FISHING_RODS[0].probs, namesByNational, FISHING_RODS[0].start, speciesMapper)
         );
         bucket.fishingGood = mergeMethodEntries(
           bucket.fishingGood,
-          consolidateSlots(rom, tableOff, FISHING_RODS[1].probs, namesByNational, FISHING_RODS[1].start)
+          consolidateSlots(rom, tableOff, FISHING_RODS[1].probs, namesByNational, FISHING_RODS[1].start, speciesMapper)
         );
         bucket.fishingSuper = mergeMethodEntries(
           bucket.fishingSuper,
-          consolidateSlots(rom, tableOff, FISHING_RODS[2].probs, namesByNational, FISHING_RODS[2].start)
+          consolidateSlots(rom, tableOff, FISHING_RODS[2].probs, namesByNational, FISHING_RODS[2].start, speciesMapper)
         );
       }
     }
@@ -1200,9 +1286,9 @@ export function findPaletteTableOffset(rom, gfHeader, profile) {
  * Suporta sprites estáticos (2048B) e animados do Emerald (4096B / 8192B), pegando o frame 0 limpo.
  * Retorna { width, height, pixels } ou null se indisponível.
  */
-export function extractSpeciesFrontSpritePixels(rom, tablesOrProfile, nationalId) {
+export function extractSpeciesFrontSpritePixels(rom, tablesOrProfile, nationalId, natToIntMapper = nationalToInternalSpeciesId) {
   if (!rom || !tablesOrProfile || !nationalId) return null;
-  const internalId = nationalToInternalSpeciesId(nationalId);
+  const internalId = natToIntMapper(nationalId);
   if (!internalId) return null;
 
   const frontTableOff = tablesOrProfile.frontPicTableOffset;
@@ -1241,7 +1327,7 @@ export function extractSpeciesFrontSpritePixels(rom, tablesOrProfile, nationalId
 /**
  * Fallback nativo: extrai o ícone de menu 32x32 4bpp não-comprimido direto da ROM (gMonIconTable).
  */
-export function extractSpeciesIconPixels(rom, tables, nationalId) {
+export function extractSpeciesIconPixels(rom, tables, nationalId, natToIntMapper = nationalToInternalSpeciesId) {
   if (!rom || !tables || !nationalId) return null;
   const { iconTableOffset, iconPalIndexOffset, iconPalettesOffset } = tables;
   if (
@@ -1255,7 +1341,7 @@ export function extractSpeciesIconPixels(rom, tables, nationalId) {
     return null;
   }
 
-  const internalId = nationalToInternalSpeciesId(nationalId);
+  const internalId = natToIntMapper(nationalId);
   if (!internalId) return null;
 
   const iconPtrOff = iconTableOffset + internalId * 4;
@@ -1340,6 +1426,8 @@ export class Gen3RomCatalog {
     this.speciesNamesByNational = parsedNames.byNational;
     this.namesFromRom = parsedNames.extractedFromRom;
     this.speciesNameStride = parsedNames.stride;
+    this.speciesOrdering = parsedNames.ordering || 'legacy';
+    this.maxSpeciesId = parsedNames.maxSpeciesId || 411;
 
     const frontPicTableOffset = findFrontPicTableOffset(this.rom, this.gfHeader, this.profile);
     const paletteTableOffset = findPaletteTableOffset(this.rom, this.gfHeader, this.profile);
@@ -1352,12 +1440,16 @@ export class Gen3RomCatalog {
     };
     this.spritesFromRom = frontPicTableOffset >= 0 && paletteTableOffset >= 0;
 
-    const wildOffset = findWildMonHeadersOffset(this.rom, this.profile);
+    const isExpanded = Boolean(
+      this.header.isRomHack || this.speciesOrdering === 'national' || this.maxSpeciesId > 411
+    );
+    const wildOffset = findWildMonHeadersOffset(this.rom, this.profile, { allowExpanded: isExpanded });
     const parsedWild = parseWildEncountersFromRom(
       this.rom,
       wildOffset,
       this.header.gameVersion,
-      this.speciesNamesByNational
+      this.speciesNamesByNational,
+      (internalId) => this.internalToNational(internalId)
     );
     this.wildHeadersOffset = wildOffset;
     this.routesById = parsedWild.routesById;
@@ -1369,6 +1461,14 @@ export class Gen3RomCatalog {
     this._scratchCanvas = null;
     this._scratchCtx = null;
     this._starterOverrides = null;
+  }
+
+  internalToNational(internalId) {
+    return mapSpeciesIdForOrdering(internalId, this.speciesOrdering);
+  }
+
+  nationalToInternal(nationalId) {
+    return reverseMapSpeciesIdForOrdering(nationalId, this.speciesOrdering);
   }
 
   setStarterOverrides(starterIds) {
@@ -1462,9 +1562,10 @@ export class Gen3RomCatalog {
 
     let dataUrl = '';
     try {
+      const natToInt = (id) => this.nationalToInternal(id);
       const rawDecoded = this.rom
-        ? extractSpeciesFrontSpritePixels(this.rom, this.spriteTables, nationalId) ||
-          extractSpeciesIconPixels(this.rom, this.spriteTables, nationalId)
+        ? extractSpeciesFrontSpritePixels(this.rom, this.spriteTables, nationalId, natToInt) ||
+          extractSpeciesIconPixels(this.rom, this.spriteTables, nationalId, natToInt)
         : null;
       const decoded = trimRgbaSpriteToSquare(rawDecoded) || rawDecoded;
       if (decoded && typeof document !== 'undefined') {

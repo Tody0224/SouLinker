@@ -1234,7 +1234,9 @@ class SoulLinkApp {
   }
 
   getActiveSpeciesName(speciesId) {
-    return this.isNdsMode() ? getGen5SpeciesName(speciesId) : getSpeciesName(speciesId);
+    if (this.isNdsMode()) return getGen5SpeciesName(speciesId);
+    if (this.romCatalog) return this.romCatalog.getSpeciesName(speciesId);
+    return getSpeciesName(speciesId);
   }
 
   isWildRandomizerActive() {
@@ -1271,13 +1273,14 @@ class SoulLinkApp {
     if (this.isNdsMode()) {
       return buildGen5SpriteSvg(speciesId, label || getGen5SpeciesName(speciesId));
     }
-    return buildFallbackSpriteSvg(speciesId, label || getSpeciesName(speciesId));
+    const fallbackLabel = label || (this.romCatalog ? this.romCatalog.getSpeciesName(speciesId) : getSpeciesName(speciesId));
+    return buildFallbackSpriteSvg(speciesId, fallbackLabel);
   }
 
   getSpriteUrl(speciesId, label = '') {
     const id = Number(speciesId);
     if (!Number.isInteger(id) || id <= 0) return '';
-    const hasProxyId = id >= 1 && id <= 649;
+    const hasProxyId = id >= 1 && id <= 1025;
     if (this.isNdsMode()) {
       return hasProxyId ? `/api/sprite/${id}` : buildGen5SpriteSvg(id, label || getGen5SpeciesName(id));
     }
@@ -1287,7 +1290,8 @@ class SoulLinkApp {
         return romSprite;
       }
     }
-    return hasProxyId ? `/api/sprite/${id}` : buildFallbackSpriteSvg(id, label || getSpeciesName(id));
+    const fallbackLabel = label || (this.romCatalog ? this.romCatalog.getSpeciesName(id) : getSpeciesName(id));
+    return hasProxyId ? `/api/sprite/${id}` : buildFallbackSpriteSvg(id, fallbackLabel);
   }
 
   renderSpriteImg(speciesId, label = '', className = '', alt = '') {

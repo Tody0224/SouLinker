@@ -348,4 +348,103 @@ test('Gen3MemoryMonitor.tick skips RAM option mutations while linkCableActive is
   assert.equal(writes, 2);
 });
 
+test('Gen3 ROM parser supports Gen 4-9 expanded species, names, and wild encounters (national and legacy order)', async () => {
+  const {
+    detectSpeciesOrdering,
+    parseSpeciesNamesFromRom,
+    parseWildEncountersFromRom,
+    mapSpeciesIdForOrdering,
+    reverseMapSpeciesIdForOrdering,
+    validateWildMonHeadersAt
+  } = await import('../public/js/emulator/gen3-rom-parser.js');
+  const { encodeGbaString } = await import('../public/js/data/routes-gen3.js');
+
+  const stride = 13;
+  const tableOff = 0x400;
+  const rom = new Uint8Array(0x10000);
+  rom.fill(0xff);
+  const dv = new DataView(rom.buffer);
+
+  const writeName = (id, name) => {
+    rom.set(encodeGbaString(name, stride), tableOff + id * stride);
+  };
+  writeName(1, 'BULBASAUR');
+  writeName(2, 'IVYSAUR');
+  writeName(4, 'CHARMANDER');
+  writeName(7, 'SQUIRTLE');
+  writeName(25, 'PIKACHU');
+  writeName(100, 'VOLTORB');
+  writeName(109, 'KOFFING');
+  writeName(118, 'GOLDEEN');
+  writeName(129, 'MAGIKARP');
+  writeName(252, 'TREECKO');
+  writeName(255, 'TORCHIC');
+  writeName(258, 'MUDKIP');
+  // Fill 413..1025 with readable names so invalidStreak never trips before Pecharunt
+  for (let i = 3; i <= 1025; i++) {
+    if ([4, 7, 25, 100, 109, 118, 129, 252, 255, 258].includes(i)) continue;
+    writeName(i, `MON${i}`);
+  }
+  writeName(448, 'LUCARIO');
+  writeName(887, 'DRAGAPULT');
+  writeName(1025, 'PECHARUNT');
+
+  assert.equal(detectSpeciesOrdering(rom, tableOff, stride), 'national');
+  const parsed = parseSpeciesNamesFromRom(rom, tableOff, stride);
+  assert.equal(parsed.extractedFromRom, true);
+  assert.equal(parsed.ordering, 'national');
+  assert.equal(parsed.byNational[448], 'Lucario');
+  assert.equal(parsed.byNational[887], 'Dragapult');
+  assert.equal(parsed.byNational[1025], 'Pecharunt');
+
+  // Legacy mapping for expanded IDs (412 -> 387 Turtwig, 1050 -> 1025 Pecharunt)
+  assert.equal(mapSpeciesIdForOrdering(412, 'legacy'), 387);
+  assert.equal(mapSpeciesIdForOrdering(1050, 'legacy'), 1025);
+  assert.equal(reverseMapSpeciesIdForOrdering(1025, 'legacy'), 1050);
+
+  // Wild encounter table containing Gen 9 species (1025 Pecharunt & 887 Dragapult) on Route 101 (group 0, num 16)
+  const wildHeadersOff = 0x8000;
+  const wildInfoOff = 0x8100;
+  const wildTableOff = 0x8200;
+  rom[wildHeadersOff + 0] = 0;  // mapGroup
+  rom[wildHeadersOff + 1] = 16; // mapNum (Route 101)
+  dv.setUint32(wildHeadersOff + 4, 0x08000000 + wildInfoOff, true);
+  dv.setUint32(wildHeadersOff + 8, 0, true);
+  dv.setUint32(wildHeadersOff + 12, 0, true);
+  dv.setUint32(wildHeadersOff + 16, 0, true);
+  // Terminator
+  rom[wildHeadersOff + 20] = 0xff;
+  rom[wildHeadersOff + 21] = 0xff;
+  dv.setUint32(wildHeadersOff + 24, 0, true);
+  dv.setUint32(wildHeadersOff + 28, 0, true);
+  dv.setUint32(wildHeadersOff + 32, 0, true);
+  dv.setUint32(wildHeadersOff + 36, 0, true);
+
+  rom[wildInfoOff] = 20;
+  dv.setUint32(wildInfoOff + 4, 0x08000000 + wildTableOff, true);
+  for (let s = 0; s < 12; s++) {
+    const e = wildTableOff + s * 4;
+    rom[e] = 2;
+    rom[e + 1] = 4;
+    const sp = s < 6 ? 1025 : 887;
+    dv.setUint16(e + 2, sp, true);
+  }
+
+  assert.equal(validateWildMonHeadersAt(rom, wildHeadersOff, 1, { allowExpanded: false }), 0);
+  assert.equal(validateWildMonHeadersAt(rom, wildHeadersOff, 1, { allowExpanded: true }), 1);
+
+  const enc = parseWildEncountersFromRom(
+    rom,
+    wildHeadersOff,
+    'emerald',
+    parsed.byNational,
+    (id) => mapSpeciesIdForOrdering(id, 'national')
+  );
+  const route101 = enc.routesById[16];
+  assert.ok(route101);
+  assert.equal(route101.methods.land.length, 2);
+  assert.equal(route101.methods.land[0].name, 'Pecharunt');
+  assert.equal(route101.methods.land[1].name, 'Dragapult');
+});
+
 

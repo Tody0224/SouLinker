@@ -183,7 +183,9 @@ export class Gen3MemoryMonitor {
 
     const internalSpeciesId = decView.getUint16(growthIndex + 0x00, true);
     const heldItem = decView.getUint16(growthIndex + 0x02, true);
-    const speciesId = internalToNationalSpeciesId(internalSpeciesId);
+    const speciesId = this.romCatalog?.internalToNational
+      ? this.romCatalog.internalToNational(internalSpeciesId)
+      : internalToNationalSpeciesId(internalSpeciesId);
     if (!speciesId) return null;
 
     // Ignora ovos ainda não chocados
