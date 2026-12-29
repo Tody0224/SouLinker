@@ -1078,7 +1078,7 @@ export class NdsBridge {
 
   setFastForward(speed) {
     const prevSpeed = this.fastForwardSpeed || 1;
-    const num = Math.max(1, Math.min(4, Math.round(Number(speed) || 1)));
+    const num = Math.max(1, Math.min(10, Math.round(Number(speed) || 1)));
     this.fastForwardSpeed = num;
     if (num > 1) {
       this.preferredFastForwardSpeed = num;
@@ -1137,14 +1137,19 @@ export class NdsBridge {
         let didRender = false;
 
         if (ff > 1) {
-          // Fast-Forward: roda (ff - 1) frames só de lógica e renderiza apenas o último
+          // Fast-Forward: roda até (ff - 1) frames de lógica e renderiza apenas o último (com orçamento anti-travamento)
+          const ffStart = performance.now();
+          let ran = 0;
           for (let i = 0; i < ff - 1; i++) {
             this.module._runFrame(0, keyMask, touchFlag, this._touchX, this._touchY);
+            ran++;
+            if (performance.now() - ffStart > 28) break;
           }
           this.module._runFrame(1, keyMask, touchFlag, this._touchX, this._touchY);
+          ran++;
           didRender = true;
           this._frameAccumulator = 0;
-          this._frameCounter += ff;
+          this._frameCounter += ran;
         } else {
           // Nunca roda 2 frames no mesmo tick (evita espiral de travamento no celular).
           // Se o tempo médio de render passar de 15.5ms, alterna 1 frame sem rasterizar / 1 frame completo.

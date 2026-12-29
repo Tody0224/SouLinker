@@ -813,7 +813,11 @@ function serializeRoom(room) {
       : null,
     linkCable:
       isCoop && (room.console || (NDS_GAME_VERSIONS.has(room.gameVersion) ? 'nds' : 'gba')) === 'gba'
-        ? (room.linkCable || room.storyCoop?.linkCable || createInitialLinkCableState())
+        ? {
+            ...(room.linkCable || room.storyCoop?.linkCable || createInitialLinkCableState()),
+            maxRoomPlayers: room.formatMeta?.maxPlayers || 2,
+            maxLinkPlayers: 2
+          }
         : null,
     players: room.players.map((p) => {
       const base = {
@@ -1642,7 +1646,14 @@ wss.on('connection', (ws) => {
         return;
       }
 
-      if (lc.active) return;
+      if (lc.active) {
+        sendJson(ws, {
+          type: 'ERROR',
+          code: 'LINK_BUSY',
+          message: 'O Cabo Link já está conectado entre 2 jogadores nesta sala. Aguarde encerrar para conectar.'
+        });
+        return;
+      }
 
       const romHash = String(msg.romHash || player.romHash || '').trim().slice(0, 64);
       const romTitle = String(msg.romTitle || player.romTitle || '').trim().slice(0, 48);
@@ -1668,10 +1679,12 @@ wss.on('connection', (ws) => {
       if (!player.romHash) player.romHash = romHash;
       if (romTitle && !player.romTitle) player.romTitle = romTitle;
 
+      const targetPartnerId = String(msg.targetPartnerId || '').trim().slice(0, 40);
       room._linkPendingSaves[player.id] = {
         romHash,
         romTitle,
-        saveBase64: rawSave
+        saveBase64: rawSave,
+        targetPartnerId
       };
 
       const connectedIds = new Set(room.players.filter((p) => p.connected && p.ws && p.ws.readyState === 1).map((p) => p.id));
@@ -1685,9 +1698,21 @@ wss.on('connection', (ws) => {
           .filter(Boolean);
 
         if (readyPlayers.length >= 2) {
-          const hostReady = readyPlayers.find((p) => p.isHost);
-          const p1 = hostReady || readyPlayers[0];
-          const p2 = readyPlayers.find((p) => p.id !== p1.id);
+          let p1 = null;
+          let p2 = null;
+          // Se o jogador atual escolheu um parceiro específico que já está pronto, prioriza esse par
+          if (targetPartnerId) {
+            const preferred = readyPlayers.find((p) => p.id === targetPartnerId && p.id !== player.id);
+            if (preferred) {
+              p1 = preferred.isHost ? preferred : player;
+              p2 = p1.id === preferred.id ? player : preferred;
+            }
+          }
+          if (!p1 || !p2) {
+            const hostReady = readyPlayers.find((p) => p.isHost);
+            p1 = hostReady || readyPlayers[0];
+            p2 = readyPlayers.find((p) => p.id !== p1.id);
+          }
           const p1Data = room._linkPendingSaves[p1.id] || { romHash: p1.romHash || '', romTitle: p1.romTitle || '', saveBase64: '' };
           const p2Data = room._linkPendingSaves[p2.id] || { romHash: p2.romHash || '', romTitle: p2.romTitle || '', saveBase64: '' };
 

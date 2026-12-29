@@ -146,7 +146,7 @@ export class CoopOverworldOverlay {
     this.localPose = null;
     this.partners = new Map(); // playerId -> { name, pose, renderX, renderY, updatedAt, walkTick }
     this.gameVersion = 'emerald';
-    this.enabled = true;
+    this.enabled = false;
     this._rafId = null;
     this._canvasDirty = false;
     this._interpPose = { mapGroup: 0, mapNum: 0, x: 0, y: 0 };
@@ -220,7 +220,16 @@ export class CoopOverworldOverlay {
     if (!this.ctx || !this.canvas) return false;
     const ctx = this.ctx;
 
-    if (!this.enabled || !this.localPose || this.localPose.inBattle || this.partners.size === 0) {
+    const lp = this.localPose;
+    const hasValidPose =
+      lp &&
+      Number.isFinite(lp.mapGroup) &&
+      Number.isFinite(lp.mapNum) &&
+      Number.isFinite(lp.x) &&
+      Number.isFinite(lp.y) &&
+      !(lp.mapGroup === 0 && lp.mapNum === 0 && lp.x === 0 && lp.y === 0);
+
+    if (!this.enabled || !hasValidPose || lp.inBattle || this.partners.size === 0) {
       if (this._canvasDirty) {
         ctx.clearRect(0, 0, GBA_SCREEN_W, GBA_SCREEN_H);
         this._canvasDirty = false;

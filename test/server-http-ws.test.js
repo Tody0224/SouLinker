@@ -969,3 +969,60 @@ test('WebSocket GBA Quetzal peer-to-peer Cabo Link mediator (no GBA screen strea
     guest.close();
   }
 });
+
+test('WebSocket GBA Co-op 4P (coop4): supports 4 players in room, exposes 2P link cap, pairs targetPartnerId, and returns LINK_BUSY', async () => {
+  const p1 = await connectWs();
+  const p2 = await connectWs();
+  const p3 = await connectWs();
+  const p4 = await connectWs();
+  try {
+    p1.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'c4-p1',
+      playerName: 'Red',
+      console: 'gba',
+      format: 'coop4',
+      gameVersion: 'emerald',
+      rules: {}
+    });
+    const created = await p1.nextMessage((m) => m.type === 'ROOM_STATE');
+    const code = created.room.roomCode;
+    assert.equal(created.room.format, 'coop4');
+    assert.equal(created.room.linkCable.maxRoomPlayers, 4);
+    assert.equal(created.room.linkCable.maxLinkPlayers, 2);
+
+    for (const [sock, id, name] of [
+      [p2, 'c4-p2', 'Blue'],
+      [p3, 'c4-p3', 'Green'],
+      [p4, 'c4-p4', 'Yellow']
+    ]) {
+      sock.sendJson({ type: 'JOIN_ROOM', mode: 'join', playerId: id, playerName: name, roomId: code });
+      await sock.nextMessage((m) => m.type === 'ROOM_STATE');
+    }
+
+    const latest = await p1.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 4);
+    assert.equal(latest.room.players.length, 4);
+
+    // P3 signals ready first, then P1 chooses P3 explicitly as targetPartnerId
+    p3.sendJson({ type: 'LINK_CABLE_READY', ready: true, romHash: 'hash-qz-4p', romTitle: 'Quetzal' });
+    await p1.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.linkCable.readyPlayerIds.includes('c4-p3'));
+
+    p1.sendJson({ type: 'LINK_CABLE_READY', ready: true, romHash: 'hash-qz-4p', romTitle: 'Quetzal', targetPartnerId: 'c4-p3' });
+    const startP1 = await p1.nextMessage((m) => m.type === 'LINK_SESSION_START');
+    const startP3 = await p3.nextMessage((m) => m.type === 'LINK_SESSION_START');
+    assert.equal(startP1.partnerId, 'c4-p3');
+    assert.equal(startP3.partnerId, 'c4-p1');
+
+    // P2 tries to connect while P1 & P3 are linked -> receives LINK_BUSY
+    p2.sendJson({ type: 'LINK_CABLE_READY', ready: true, romHash: 'hash-qz-4p', romTitle: 'Quetzal' });
+    const busyErr = await p2.nextMessage((m) => m.type === 'ERROR');
+    assert.equal(busyErr.code, 'LINK_BUSY');
+  } finally {
+    p1.close();
+    p2.close();
+    p3.close();
+    p4.close();
+  }
+});
+

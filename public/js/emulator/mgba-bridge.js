@@ -737,7 +737,7 @@ export class MgbaBridge {
   }
 
   setFastForward(multiplier = 1) {
-    const speed = this.linkCableActive ? 1 : Math.max(1, Math.min(4, Number(multiplier) || 1));
+    const speed = this.linkCableActive ? 1 : Math.max(1, Math.min(10, Number(multiplier) || 1));
     if (speed > 1) {
       this.preferredFastForwardSpeed = speed;
     }
@@ -791,7 +791,7 @@ export class MgbaBridge {
   }
 
   cycleFastForward() {
-    const order = [1, 2, 3, 4];
+    const order = [1, 2, 3, 4, 6, 8, 10];
     const idx = order.indexOf(this.fastForwardSpeed);
     const next = order[(idx + 1) % order.length];
     return this.setFastForward(next);
@@ -1056,7 +1056,28 @@ export class MgbaBridge {
   }
 
   readLocalSaveBytes() {
-    if (this.mode !== 'WASM' || !this.module || !this.module.FS) return null;
+    if (this.mode !== 'WASM' || !this.module) return null;
+
+    // 1. Tenta ler a SRAM mais recente direto do emulador em execução (evita save desatualizado)
+    if (!this.linkCableActive && typeof this.module.getSave === 'function') {
+      try {
+        const liveSave = this.module.getSave();
+        if (liveSave && liveSave.length > 0) {
+          const copy = new Uint8Array(liveSave);
+          try {
+            if (this.module.FS) {
+              this.module.FS.writeFile('/data/saves/active_rom.sav', copy);
+              if (typeof this.module.FSSync === 'function') {
+                Promise.resolve(this.module.FSSync()).catch(() => {});
+              }
+            }
+          } catch {}
+          return copy;
+        }
+      } catch {}
+    }
+
+    if (!this.module.FS) return null;
     const savName = (this.romName || 'active_rom.gba').replace(/\.(gba|gbc|gb)$/i, '.sav');
     const slotPath = `/data/saves/link_p${this.linkLocalSlot === 2 ? 2 : 1}.sav`;
     const candidates = this.linkCableActive

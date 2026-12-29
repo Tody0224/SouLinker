@@ -118,3 +118,78 @@ test('LinkCableSyncController applies local & remote inputs on exact scheduled f
   assert.ok(p1Applied.some((a) => a.slot === 2 && a.btn === 'Start' && a.state === 'up'));
   assert.equal(p1FpsLog[p1FpsLog.length - 1], LINK_BASE_FPS);
 });
+
+test('CoopOverworldOverlay starts disabled by default and suppresses uninitialized/battle poses', async () => {
+  const { CoopOverworldOverlay } = await import('../public/js/emulator/coop-overlay.js');
+  let cleared = 0;
+  let drew = 0;
+  const fakeCanvas = {
+    getContext: () => ({
+      clearRect: () => { cleared++; },
+      fillRect: () => { drew++; },
+      strokeRect: () => { drew++; },
+      fillText: () => { drew++; },
+      measureText: (txt) => ({ width: txt.length * 5 }),
+      imageSmoothingEnabled: false
+    })
+  };
+  const overlay = new CoopOverworldOverlay(fakeCanvas);
+  assert.equal(overlay.enabled, false);
+  overlay.setLocalPose({ mapGroup: 0, mapNum: 0, x: 0, y: 0, inBattle: false });
+  overlay.upsertPartnerPose('p2', 'pilk', { mapGroup: 0, mapNum: 0, x: 0, y: 0, inBattle: true });
+  assert.equal(overlay.render(), false);
+  assert.equal(drew, 0);
+
+  // Even when explicitly enabled, uninitialized (0,0,0,0) pose must never render a floating sprite
+  overlay.setEnabled(true);
+  assert.equal(overlay.render(), false);
+  assert.equal(drew, 0);
+  assert.ok(cleared >= 0);
+
+  // Valid overworld pose renders only when explicitly enabled
+  overlay.setLocalPose({ mapGroup: 0, mapNum: 9, x: 5, y: 5, inBattle: false });
+  overlay.upsertPartnerPose('p2', 'pilk', { mapGroup: 0, mapNum: 9, x: 6, y: 5, inBattle: false });
+  overlay.render();
+  assert.ok(drew > 0);
+});
+
+test('MgbaBridge allows Fast Forward up to 10x outside link and prioritizes module.getSave()', async () => {
+  const { MgbaBridge } = await import('../public/js/emulator/mgba-bridge.js');
+  const fakeCanvas = { focus: () => {}, addEventListener: () => {} };
+  const bridge = new MgbaBridge(fakeCanvas, {});
+  assert.equal(bridge.setFastForward(10), 10);
+  assert.equal(bridge.setFastForward(99), 10);
+  assert.equal(bridge.setFastForward(1), 1);
+  assert.equal(bridge.cycleFastForward(), 2);
+  assert.equal(bridge.cycleFastForward(), 3);
+  assert.equal(bridge.cycleFastForward(), 4);
+  assert.equal(bridge.cycleFastForward(), 6);
+  assert.equal(bridge.cycleFastForward(), 8);
+  assert.equal(bridge.cycleFastForward(), 10);
+  assert.equal(bridge.cycleFastForward(), 1);
+
+  // While linkCableActive, FF is locked to 1x
+  bridge.linkCableActive = true;
+  assert.equal(bridge.setFastForward(10), 1);
+  bridge.linkCableActive = false;
+
+  // readLocalSaveBytes pulls live SRAM from module.getSave() first and syncs active_rom.sav
+  let writtenPath = null;
+  let writtenBytes = null;
+  let synced = false;
+  bridge.mode = 'WASM';
+  bridge.module = {
+    getSave: () => new Uint8Array([1, 2, 3, 4]),
+    FS: {
+      writeFile: (p, data) => { writtenPath = p; writtenBytes = data; },
+      readFile: () => new Uint8Array([9, 9])
+    },
+    FSSync: () => { synced = true; return Promise.resolve(); }
+  };
+  const save = bridge.readLocalSaveBytes();
+  assert.deepEqual([...save], [1, 2, 3, 4]);
+  assert.equal(writtenPath, '/data/saves/active_rom.sav');
+  assert.deepEqual([...writtenBytes], [1, 2, 3, 4]);
+  assert.equal(synced, true);
+});
+
