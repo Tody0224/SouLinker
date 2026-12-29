@@ -381,74 +381,177 @@ export function parseGfRomHeader(rom) {
   return null;
 }
 
+const SPECIES_NAME_ANCHORS = [
+  [1, 'BULBASAUR'],
+  [2, 'IVYSAUR'],
+  [4, 'CHARMANDER'],
+  [7, 'SQUIRTLE'],
+  [25, 'PIKACHU'],
+  [100, 'VOLTORB'],
+  [109, 'KOFFING'],
+  [118, 'GOLDEEN'],
+  [129, 'MAGIKARP']
+];
+
+const CANDIDATE_NAME_STRIDES = [11, 13, 12];
+
+function isCleanGbaNameSlot(rom, start, stride) {
+  if (start < 0 || start + stride > rom.length) return false;
+  let termIdx = -1;
+  for (let i = 0; i < stride; i++) {
+    if (rom[start + i] === 0xff) {
+      termIdx = i;
+      break;
+    }
+  }
+  if (termIdx < 3) return false;
+  const decoded = decodeGbaString(rom.subarray(start, start + termIdx));
+  if (decoded.length < 3 || decoded.includes('?')) return false;
+  // Rejeita lixo após o terminador (exceto padding 0x00/0xFF)
+  for (let i = termIdx + 1; i < stride; i++) {
+    if (rom[start + i] !== 0xff && rom[start + i] !== 0x00) return false;
+  }
+  return true;
+}
+
 /**
- * Localiza gSpeciesNames buscando GFRomHeader, o perfil conhecido ou a assinatura binária GBA de "BULBASAUR" + "IVYSAUR".
+ * Detecta o espaçamento real (11, 12 ou 13 bytes) da tabela gSpeciesNames.
+ * Evita deslocamentos tipo "Magikarp -> Ffing" e "Goldeen -> Voltorb" em ROM hacks expandidas como Quetzal.
  */
-export function findSpeciesNamesOffset(rom, profile, gfHeader = null) {
-  // "BULBASAUR\xFF" em GBA charmap
+export function detectSpeciesNameStride(rom, offset) {
+  if (!rom || offset < 0) return 0;
+
+  let bestStride = 0;
+  let bestAnchorHits = 0;
+
+  for (const stride of CANDIDATE_NAME_STRIDES) {
+    if (offset + 130 * stride > rom.length) continue;
+    let hits = 0;
+    for (const [id, expected] of SPECIES_NAME_ANCHORS) {
+      const start = offset + id * stride;
+      const raw = decodeGbaString(rom.subarray(start, start + stride)).toUpperCase();
+      if (raw === expected) hits++;
+    }
+    if (hits > bestAnchorHits) {
+      bestAnchorHits = hits;
+      bestStride = stride;
+    }
+  }
+
+  if (bestAnchorHits >= 3) {
+    return bestStride;
+  }
+
+  // Fallback seguro para ROMs traduzidas (onde nomes podem estar localizados, mantendo estrutura limpa em 11/13/12 bytes)
+  for (const stride of CANDIDATE_NAME_STRIDES) {
+    if (offset + 412 * stride > rom.length) continue;
+    let cleanSlots = 0;
+    for (let id = 1; id <= 12; id++) {
+      if (isCleanGbaNameSlot(rom, offset + id * stride, stride)) {
+        cleanSlots++;
+      }
+    }
+    if (cleanSlots >= 10) {
+      return stride;
+    }
+  }
+
+  return 0;
+}
+
+/**
+ * Localiza gSpeciesNames + seu stride real (11 bytes vanilla, 13 bytes em forks expandidos como Quetzal).
+ */
+export function findSpeciesNamesOffsetAndStride(rom, profile, gfHeader = null) {
+  // "BULBASAUR\xFF" e "IVYSAUR\xFF" em GBA charmap
   const bulbaSig = [0xbc, 0xcf, 0xc6, 0xbc, 0xbb, 0xcd, 0xbb, 0xcf, 0xcc, 0xff];
   const ivySig = [0xc3, 0xd0, 0xd3, 0xcd, 0xbb, 0xcf, 0xcc, 0xff];
 
-  const matchesAt = (off) => {
-    if (off < 0 || off + 22 > rom.length) return false;
+  const matchesBulbaIvyAt = (off, stride) => {
+    if (off < 0 || off + stride + ivySig.length > rom.length) return false;
     for (let i = 0; i < bulbaSig.length; i++) {
       if (rom[off + i] !== bulbaSig[i]) return false;
     }
     for (let i = 0; i < ivySig.length; i++) {
-      if (rom[off + 11 + i] !== ivySig[i]) return false;
+      if (rom[off + stride + i] !== ivySig[i]) return false;
     }
     return true;
   };
 
-  if (gfHeader && gfHeader.speciesNamesOffset >= 0 && gfHeader.speciesNamesOffset + 412 * 11 <= rom.length) {
-    // Valida que index 1 tem texto GBA legível (suporta traduções onde Bulbasaur foi mantido ou traduzido)
-    const sampleName = decodeGbaString(rom.subarray(gfHeader.speciesNamesOffset + 11, gfHeader.speciesNamesOffset + 22));
-    if (sampleName.length >= 3) {
-      return gfHeader.speciesNamesOffset;
+  if (gfHeader && gfHeader.speciesNamesOffset >= 0) {
+    const stride = detectSpeciesNameStride(rom, gfHeader.speciesNamesOffset);
+    if (stride > 0) {
+      return { offset: gfHeader.speciesNamesOffset, stride };
     }
   }
 
   if (profile?.speciesNamesOffset !== undefined) {
-    // Index 0 é "??????????", Index 1 é BULBASAUR (+11)
-    if (matchesAt(profile.speciesNamesOffset + 11)) {
-      return profile.speciesNamesOffset;
+    const stride = detectSpeciesNameStride(rom, profile.speciesNamesOffset);
+    if (stride > 0) {
+      return { offset: profile.speciesNamesOffset, stride };
     }
   }
 
-  // Varredura rápida na ROM inteira por BULBASAUR + IVYSAUR (suporta ROM hacks/traduções com nomes padrão)
-  const limit = rom.length - 25;
+  // Varredura rápida na ROM inteira por BULBASAUR + IVYSAUR com stride 11, 13 ou 12
+  const limit = rom.length - 32;
   for (let i = 0x100; i < limit; i++) {
-    if (rom[i] === 0xbc && rom[i + 1] === 0xcf && rom[i + 2] === 0xc6 && matchesAt(i)) {
-      return i - 11;
+    if (rom[i] !== 0xbc || rom[i + 1] !== 0xcf || rom[i + 2] !== 0xc6) continue;
+    for (const stride of CANDIDATE_NAME_STRIDES) {
+      if (matchesBulbaIvyAt(i, stride)) {
+        const candidateOff = i - stride;
+        if (candidateOff >= 0 && detectSpeciesNameStride(rom, candidateOff) === stride) {
+          return { offset: candidateOff, stride };
+        }
+      }
     }
   }
 
-  return -1;
+  return { offset: -1, stride: 11 };
 }
 
-export function parseSpeciesNamesFromRom(rom, offset) {
+/**
+ * Localiza gSpeciesNames buscando GFRomHeader, o perfil conhecido ou a assinatura binária GBA de "BULBASAUR" + "IVYSAUR".
+ */
+export function findSpeciesNamesOffset(rom, profile, gfHeader = null) {
+  return findSpeciesNamesOffsetAndStride(rom, profile, gfHeader).offset;
+}
+
+export function parseSpeciesNamesFromRom(rom, offset, strideOverride = null) {
   const byInternal = {};
   const byNational = { ...SPECIES_NAMES };
 
-  if (offset < 0 || offset + 412 * 11 > rom.length) {
+  const fallbackResult = () => {
     for (const [intIdStr, natId] of Object.entries(GEN3_INTERNAL_TO_NATIONAL)) {
       byInternal[Number(intIdStr)] = SPECIES_NAMES[natId] || `Pokémon #${natId}`;
     }
-    return { byInternal, byNational, extractedFromRom: false };
+    return { byInternal, byNational, extractedFromRom: false, stride: 0 };
+  };
+
+  if (!rom || offset < 0) {
+    return fallbackResult();
+  }
+
+  const stride =
+    strideOverride && strideOverride >= 11 && strideOverride <= 13
+      ? strideOverride
+      : detectSpeciesNameStride(rom, offset);
+
+  if (!stride || offset + 412 * stride > rom.length) {
+    return fallbackResult();
   }
 
   for (let internalId = 1; internalId <= 411; internalId++) {
-    const start = offset + internalId * 11;
-    const raw = decodeGbaString(rom.subarray(start, start + 11));
+    const start = offset + internalId * stride;
+    const raw = decodeGbaString(rom.subarray(start, start + stride));
     const formatted = formatSpeciesCase(raw);
     const natId = internalToNationalSpeciesId(internalId);
-    if (formatted && natId) {
+    if (formatted && !formatted.includes('?') && natId) {
       byInternal[internalId] = formatted;
       byNational[natId] = formatted;
     }
   }
 
-  return { byInternal, byNational, extractedFromRom: true };
+  return { byInternal, byNational, extractedFromRom: true, stride };
 }
 
 function validateWildInfoPtr(rom, ptr, slotCount, { allowExpanded = false } = {}) {
@@ -1221,17 +1324,22 @@ export function trimRgbaSpriteToSquare(decoded) {
  * Catálogo vivo extraído diretamente da ROM carregada pelo jogador.
  */
 export class Gen3RomCatalog {
-  constructor(romBytes) {
+  constructor(romBytes, fileName = '') {
     this.rom = romBytes instanceof Uint8Array ? romBytes : new Uint8Array(romBytes || 0);
-    this.header = parseGbaRomHeader(this.rom);
+    this.header = parseGbaRomHeader(this.rom, fileName);
     this.profile = this.header.profile;
     this.gfHeader = parseGfRomHeader(this.rom);
 
-    const namesOffset = findSpeciesNamesOffset(this.rom, this.profile, this.gfHeader);
-    const parsedNames = parseSpeciesNamesFromRom(this.rom, namesOffset);
+    const { offset: namesOffset, stride: namesStride } = findSpeciesNamesOffsetAndStride(
+      this.rom,
+      this.profile,
+      this.gfHeader
+    );
+    const parsedNames = parseSpeciesNamesFromRom(this.rom, namesOffset, namesStride);
     this.speciesNamesByInternal = parsedNames.byInternal;
     this.speciesNamesByNational = parsedNames.byNational;
     this.namesFromRom = parsedNames.extractedFromRom;
+    this.speciesNameStride = parsedNames.stride;
 
     const frontPicTableOffset = findFrontPicTableOffset(this.rom, this.gfHeader, this.profile);
     const paletteTableOffset = findPaletteTableOffset(this.rom, this.gfHeader, this.profile);

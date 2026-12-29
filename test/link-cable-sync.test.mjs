@@ -193,3 +193,50 @@ test('MgbaBridge allows Fast Forward up to 10x outside link and prioritizes modu
   assert.equal(synced, true);
 });
 
+test('Gen3 species name parser detects 13-byte Quetzal stride instead of misreading Magikarp as Ffing or Goldeen as Voltorb', async () => {
+  const {
+    detectSpeciesNameStride,
+    findSpeciesNamesOffsetAndStride,
+    parseSpeciesNamesFromRom
+  } = await import('../public/js/emulator/gen3-rom-parser.js');
+  const { encodeGbaString } = await import('../public/js/data/routes-gen3.js');
+
+  const stride = 13;
+  const tableOff = 0x400;
+  const rom = new Uint8Array(tableOff + 420 * stride);
+  rom.fill(0xff);
+
+  const writeName = (id, name) => {
+    const encoded = encodeGbaString(name, stride);
+    rom.set(encoded, tableOff + id * stride);
+  };
+  writeName(1, 'BULBASAUR');
+  writeName(2, 'IVYSAUR');
+  writeName(4, 'CHARMANDER');
+  writeName(7, 'SQUIRTLE');
+  writeName(25, 'PIKACHU');
+  writeName(100, 'VOLTORB');
+  writeName(109, 'KOFFING');
+  writeName(118, 'GOLDEEN');
+  writeName(129, 'MAGIKARP');
+
+  assert.equal(detectSpeciesNameStride(rom, tableOff), 13);
+  const found = findSpeciesNamesOffsetAndStride(rom, null, { speciesNamesOffset: tableOff });
+  assert.deepEqual(found, { offset: tableOff, stride: 13 });
+
+  const parsed = parseSpeciesNamesFromRom(rom, found.offset, found.stride);
+  assert.equal(parsed.extractedFromRom, true);
+  assert.equal(parsed.stride, 13);
+  assert.equal(parsed.byNational[118], 'Goldeen');
+  assert.equal(parsed.byNational[129], 'Magikarp');
+
+  // Corrupt/unknown table layout must fall back cleanly to built-in SPECIES_NAMES
+  const junkRom = new Uint8Array(0x2000);
+  junkRom.fill(0xbb); // 'A' repeated without terminators
+  const fallback = parseSpeciesNamesFromRom(junkRom, 0x100);
+  assert.equal(fallback.extractedFromRom, false);
+  assert.equal(fallback.byNational[118], 'Goldeen');
+  assert.equal(fallback.byNational[129], 'Magikarp');
+});
+
+

@@ -2135,7 +2135,7 @@ class SoulLinkApp {
 
     if (info.romBytes && info.romBytes.length >= 192) {
       try {
-        this.romCatalog = new Gen3RomCatalog(info.romBytes);
+        this.romCatalog = new Gen3RomCatalog(info.romBytes, info.romName || '');
         if (info.randomizerResult?.starterIds?.length === 3) {
           this.romCatalog.setStarterOverrides(info.randomizerResult.starterIds);
         }
@@ -3794,7 +3794,7 @@ class SoulLinkApp {
       if (info.romBytes && info.romBytes.length >= 192) {
         try {
           if (this.romCatalog) this.romCatalog.dispose();
-          this.romCatalog = new Gen3RomCatalog(info.romBytes);
+          this.romCatalog = new Gen3RomCatalog(info.romBytes, info.romName || '');
           if (randResult?.starterIds?.length === 3) {
             this.romCatalog.setStarterOverrides(randResult.starterIds);
           }
