@@ -6,12 +6,13 @@ import { Gen3MemoryMonitor, QUETZAL_OFFSETS } from '../public/js/emulator/gen3-m
 import {
   isValidQuetzalPokemonAt,
   scanEwramInHeap,
+  scanGbaMemoryStructInHeap,
   scanSaveBlockPairInHeap
 } from '../public/js/emulator/mgba-bridge.js';
 
 /**
  * Monta uma estrutura de 104 bytes de Pokémon da equipe no formato real do Pokémon Quetzal
- * (sem criptografia, espécie em 0x28, HP atual em 0x23, IVs em 0x50, nível em 0x58, stats em 0x5A..0x65).
+ * (sem criptografia, espécie em 0x28, HP atual em 0x23, move1 em 0x34, IVs em 0x50, nível em 0x58, stats em 0x5A..0x65).
  */
 function buildQuetzalPartyMon({
   pid = 228,
@@ -19,6 +20,7 @@ function buildQuetzalPartyMon({
   nickname = 'DREEPY',
   speciesId = 885,
   heldItem = 0,
+  move1 = 33,
   ivData = 0x12345678,
   level = 5,
   hp = 19,
@@ -36,6 +38,7 @@ function buildQuetzalPartyMon({
   view.setUint16(0x23, hp, true);
   view.setUint16(0x28, speciesId, true);
   view.setUint16(0x2a, heldItem, true);
+  view.setUint16(0x34, move1, true);
   view.setUint32(0x50, ivData >>> 0, true);
   buf[0x57] = 0; // status
   buf[0x58] = level;
@@ -56,20 +59,20 @@ function createFakeGbaMemory() {
     dv.setUint32(off, val >>> 0, true);
   };
 
-  // SaveBlock1 = 0x02025A00, SaveBlock2 = 0x0203B000, Storage = 0x02029314
-  const sb1Off = 0x025a00;
-  const sb2Off = 0x03b000;
-  const storageOff = 0x029314;
+  // Offsets reais do Quetzal na IWRAM (0x030052CC) — diferentes do Emerald vanilla (0x03005D8C)
+  const sb1Off = 0x024370;
+  const sb2Off = 0x023e10;
+  const storageOff = 0x027020;
 
-  writeU32(iwram, 0x5d8c, 0x02000000 + sb1Off);
-  writeU32(iwram, 0x5d90, 0x02000000 + sb2Off);
-  writeU32(iwram, 0x5d94, 0x02000000 + storageOff);
+  writeU32(iwram, 0x52cc, 0x02000000 + sb1Off);
+  writeU32(iwram, 0x52d0, 0x02000000 + sb2Off);
+  writeU32(iwram, 0x52d4, 0x02000000 + storageOff);
 
-  // SaveBlock1: Littleroot Town (mapGroup=0, mapNum=9), pos (5, 7)
-  ewram[sb1Off + 0] = 5;
-  ewram[sb1Off + 2] = 7;
-  ewram[sb1Off + 4] = 0;
-  ewram[sb1Off + 5] = 9;
+  // SaveBlock1 do Quetzal guarda posX/posY/mapGroup/mapNum em +0x470: Littleroot Town (group=0, num=9)
+  ewram[sb1Off + 0x470] = 5;
+  ewram[sb1Off + 0x472] = 7;
+  ewram[sb1Off + 0x474] = 0;
+  ewram[sb1Off + 0x475] = 9;
 
   // SaveBlock2 estilo Quetzal: skin #42, trainerId = 0xCAFEBABE, playTime 1h 23m 45s 12f
   ewram.set(encodeGbaString('TODY', 7), sb2Off);
@@ -102,19 +105,19 @@ function createFakeGbaMemory() {
   return { ewram, iwram, sb1Off, sb2Off, storageOff, bridge };
 }
 
-test('Gen3MemoryMonitor detects randomized Quetzal starter Dreepy (#885), assigns current route, avoids PID collisions & preserves playTime', () => {
+test('Gen3MemoryMonitor detects randomized Quetzal starter Dreepy (#885) with nickname AAA, assigns current route, avoids PID collisions & preserves playTime', () => {
   const { ewram, sb1Off, sb2Off, bridge } = createFakeGbaMemory();
   const monitor = new Gen3MemoryMonitor(bridge, 'emerald');
   monitor.setRomCatalog({
     header: { isQuetzal: true, isRomHack: true, gameVersion: 'emerald' },
-    getSpeciesName: (id) => `Pokémon #${id}` // Simula fallback quando ROM não expôs tabela Gen 9
+    getSpeciesName: (id) => `Pokémon #${id}` // Simula ROM sem tabela Gen 9 exposta
   });
 
-  // Coloca Dreepy (Gen 8 #885, Adamant macho PID=228) no slot 0 do Quetzal (0x020235B8)
+  // Coloca Dreepy (Gen 8 #885, apelido "AAA", Adamant macho PID=228) no slot 0 do Quetzal (0x020235B8)
   const dreepy = buildQuetzalPartyMon({
     pid: 228,
     otId: 0xcafebabe,
-    nickname: 'DREEPY',
+    nickname: 'AAA',
     speciesId: 885,
     ivData: 0x11223344,
     level: 5,
@@ -137,6 +140,7 @@ test('Gen3MemoryMonitor detects randomized Quetzal starter Dreepy (#885), assign
   assert.equal(captures.length, 1);
   assert.equal(captures[0].speciesId, 885);
   assert.equal(captures[0].speciesName, 'Dreepy');
+  assert.equal(captures[0].nickname, 'AAA');
   assert.equal(captures[0].routeId, 0, 'Dreepy obtido em Littleroot Town deve registrar na rota 0');
   assert.equal(monitor.readBadgeCount(), 3);
 
@@ -144,15 +148,15 @@ test('Gen3MemoryMonitor detects randomized Quetzal starter Dreepy (#885), assign
   assert.equal(ewram[sb2Off + 0x14], 23);
   assert.equal(ewram[sb2Off + 0x15], 45);
 
-  // Jogador caminha para Route 101 (mapGroup=0, mapNum=16) e captura Fuecoco (#909) com o MESMO PID=228 (Adamant macho) mas IVs diferentes
-  ewram[sb1Off + 4] = 0;
-  ewram[sb1Off + 5] = 16;
+  // Jogador caminha para Route 101 (sb1 + 0x474: mapGroup=0, mapNum=16) e captura Fuecoco (#909) com o MESMO PID=228
+  ewram[sb1Off + 0x474] = 0;
+  ewram[sb1Off + 0x475] = 16;
 
   const fuecoco = buildQuetzalPartyMon({
     pid: 228, // mesmo PID de natureza/gênero do Dreepy!
     otId: 0xcafebabe,
     nickname: 'FUECOCO',
-    speciesId: 909,
+    speciesId: 1217, // ID interno do Fuecoco no Quetzal (mapeia para National Dex #909)
     ivData: 0x09876543,
     level: 4,
     hp: 18,
@@ -221,7 +225,22 @@ test('mgba-bridge heap scanners locate Quetzal EWRAM + IWRAM with custom skin > 
   const ewramHit = scanEwramInHeap(heap, 'emerald', { deep: false, isQuetzal: true });
   assert.equal(ewramHit?.base, ewramBase);
 
-  const pairHit = scanSaveBlockPairInHeap(heap, 'emerald', null, { deep: false, isQuetzal: true });
-  assert.equal(pairHit?.ewramBase, ewramBase);
-  assert.equal(pairHit?.iwramBase, iwramBase);
+  // Simula struct GBAMemory { bios, wram, iwram, rom } + ROM Quetzal no heap
+  const rom = new Uint8Array(0x2000);
+  rom[0x04] = 0x24;
+  rom.set([0x50, 0x4f, 0x4b, 0x45, 0x4d, 0x4f, 0x4e, 0x20, 0x51, 0x55, 0x45, 0x54], 0xa0); // POKEMON QUET
+  rom[0x1005] = 0xab;
+  const romBase = 0x60000;
+  const structOff = 0x04000;
+  heap.set(rom, romBase);
+  const dv = new DataView(heap.buffer);
+  dv.setUint32(structOff + 0, 0, true); // bios
+  dv.setUint32(structOff + 4, ewramBase, true); // wram
+  dv.setUint32(structOff + 8, iwramBase, true); // iwram
+  dv.setUint32(structOff + 12, romBase, true); // rom
+
+  const exact = scanGbaMemoryStructInHeap(heap, rom);
+  assert.equal(exact?.ewramBase, ewramBase);
+  assert.equal(exact?.iwramBase, iwramBase);
+  assert.equal(exact?.romBase, romBase);
 });

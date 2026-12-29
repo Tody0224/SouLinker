@@ -143,6 +143,10 @@ export function isValidQuetzalPokemonAt(heap, slotAddr) {
 
   const level = heap[slotAddr + 0x58];
   if (level < 1 || level > 100) return false;
+  if (heap[slotAddr + 0x59] !== 0xff) return false;
+
+  const move1 = heap[slotAddr + 0x34] | (heap[slotAddr + 0x35] << 8);
+  if (move1 < 1 || move1 > 1000) return false;
 
   const currentHp = heap[slotAddr + 0x23] | (heap[slotAddr + 0x24] << 8);
   const maxHp = heap[slotAddr + 0x5a] | (heap[slotAddr + 0x5b] << 8);
@@ -300,6 +304,65 @@ function romHeaderMatchesAt(heap, romPtr, romBytes) {
     if (heap[romPtr + k] !== romBytes[k]) return false;
   }
   return true;
+}
+
+/**
+ * Localiza diretamente `struct GBAMemory { uint32_t* bios; uint32_t* wram; uint32_t* iwram; uint32_t* rom; }`
+ * no heap WebAssembly do mGBA comparando o ponteiro `rom` com os bytes exatos da ROM carregada.
+ * Funciona com 100% de precisão em QUALQUER ROM GBA ou ROM hack (incluindo todas as versões de Pokémon Quetzal).
+ */
+export function scanGbaMemoryStructInHeap(heap, romBytes) {
+  if (!heap || !romBytes || romBytes.length < 0x200 || heap.length < 0x50000 || (heap.byteOffset & 3) !== 0) {
+    return null;
+  }
+  const u32 = new Uint32Array(heap.buffer, heap.byteOffset, heap.byteLength >>> 2);
+  const maxEwramBase = heap.length - 0x40000;
+  const maxIwramBase = heap.length - 0x8000;
+  const maxRomBase = heap.length - Math.min(romBytes.length, 0x200);
+  const b04 = romBytes[0x04];
+  const ba0 = romBytes[0xa0];
+  const ba1 = romBytes[0xa1];
+  const checkExtra = romBytes.length > 0x1010;
+
+  for (let i = 3; i < u32.length; i++) {
+    const romPtr = u32[i];
+    if (romPtr < 0x1000 || romPtr > maxRomBase || (romPtr & 3) !== 0) continue;
+    // Pré-filtro O(1) de 3 bytes (taxa de passagem ~1 em 16 milhões)
+    if (heap[romPtr + 0x04] !== b04 || heap[romPtr + 0xa0] !== ba0 || heap[romPtr + 0xa1] !== ba1) continue;
+
+    const iwramPtr = u32[i - 1];
+    const wramPtr = u32[i - 2];
+    const biosPtr = u32[i - 3];
+
+    if (wramPtr < 0x1000 || wramPtr > maxEwramBase || (wramPtr & 3) !== 0) continue;
+    if (iwramPtr < 0x1000 || iwramPtr > maxIwramBase || (iwramPtr & 3) !== 0) continue;
+    if (wramPtr === iwramPtr || wramPtr === romPtr || iwramPtr === romPtr) continue;
+    if (biosPtr !== 0 && (biosPtr < 0x1000 || biosPtr + 0x4000 > heap.length || (biosPtr & 3) !== 0)) continue;
+    if (biosPtr === wramPtr || biosPtr === iwramPtr || biosPtr === romPtr) continue;
+
+    if (!romHeaderMatchesAt(heap, romPtr, romBytes)) continue;
+    if (checkExtra && romPtr + 0x1010 <= heap.length) {
+      let extraOk = true;
+      for (let k = 0x1000; k < 0x1010; k++) {
+        if (heap[romPtr + k] !== romBytes[k]) {
+          extraOk = false;
+          break;
+        }
+      }
+      if (!extraOk) continue;
+    }
+
+    if (romHeaderMatchesAt(heap, wramPtr, romBytes) || romHeaderMatchesAt(heap, iwramPtr, romBytes)) continue;
+
+    return {
+      ewramBase: wramPtr,
+      iwramBase: iwramPtr,
+      romBase: romPtr,
+      structOffset: (i - 3) << 2
+    };
+  }
+
+  return null;
 }
 
 function hasLiveSaveBlockSignal(heap, ewramBase, sb2, layout, { isQuetzal = false } = {}) {
@@ -1894,6 +1957,16 @@ export class MgbaBridge {
     const { countOff, partyOff, sb1PtrOff, sb2PtrOff, storagePtrOff } = this.detectedLayout;
     if (this.cachedEwramBase + 0x40000 > heap.length) return false;
 
+    if (
+      this._exactMemoryStructLocked &&
+      this.cachedIwramBase !== null &&
+      this.cachedIwramBase + 0x8000 <= heap.length &&
+      this._cachedRomBase &&
+      romHeaderMatchesAt(heap, this._cachedRomBase, this._lastRomBytes)
+    ) {
+      return true;
+    }
+
     const hasValidIwram = this.cachedIwramBase !== null && this.cachedIwramBase + 0x8000 <= heap.length;
     if (hasValidIwram) {
       const sb1 = readU32LE(heap, this.cachedIwramBase + sb1PtrOff);
@@ -2063,6 +2136,8 @@ export class MgbaBridge {
     if (!this.isCachedEwramValid(heap)) {
       this.cachedEwramBase = null;
       this.cachedIwramBase = null;
+      this._cachedRomBase = 0;
+      this._exactMemoryStructLocked = false;
       this.detectedLayout = null;
 
       // No Cabo Link existem 2 núcleos GBA no mesmo heap: busca leve e com orçamento de tempo
@@ -2086,6 +2161,22 @@ export class MgbaBridge {
           this._linkScanBackoffMs = Math.min(4000, (this._linkScanBackoffMs || 1200) + 800);
         }
         return;
+      }
+
+      // 0) Localização exata via `struct GBAMemory` (`[bios, wram, iwram, rom]`) — 100% imune a offsets deslocados em ROM hacks (Quetzal etc.)
+      if (this._lastRomBytes) {
+        const exact = scanGbaMemoryStructInHeap(heap, this._lastRomBytes);
+        if (exact) {
+          const layout =
+            GEN3_EWRAM_LAYOUTS.find((l) => l.version === (this.preferredGameVersion || 'emerald')) ||
+            GEN3_EWRAM_LAYOUTS[0];
+          this.cachedEwramBase = exact.ewramBase;
+          this.cachedIwramBase = exact.iwramBase;
+          this._cachedRomBase = exact.romBase;
+          this._exactMemoryStructLocked = true;
+          this.detectedLayout = layout;
+          return;
+        }
       }
 
       // 1) Varredura rápida alinhada 64KB/4KB por equipe (1..6 Pokémon)

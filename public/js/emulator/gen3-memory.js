@@ -5,6 +5,7 @@ import {
   internalToNationalSpeciesId,
   mapCoordsToRouteId
 } from '../data/routes-gen3.js';
+import { getQuetzalNationalId, getQuetzalSpeciesName } from '../data/species-quetzal.js';
 
 import {
   GEN3_MAX_PARTY,
@@ -111,6 +112,7 @@ export class Gen3MemoryMonitor {
     this.isRomHack = false;
     this.isQuetzal = false;
     this._quetzalPartyLoc = null;
+    this._quetzalSbPtrs = null;
     this._decBuf = new Uint8Array(48);
     this._decView = new DataView(this._decBuf.buffer);
   }
@@ -125,6 +127,7 @@ export class Gen3MemoryMonitor {
     this.isQuetzal = Boolean(catalog?.header?.isQuetzal);
     this.isRomHack = Boolean(catalog?.header?.isRomHack || this.isQuetzal);
     this._quetzalPartyLoc = null;
+    this._quetzalSbPtrs = null;
   }
 
   setInjectedPartnerPids(pids = []) {
@@ -143,6 +146,7 @@ export class Gen3MemoryMonitor {
     this._lastAuditRouteId = null;
     this.appliedInitialSetDefault = false;
     this._quetzalPartyLoc = null;
+    this._quetzalSbPtrs = null;
   }
 
   readU32(addr) {
@@ -257,11 +261,15 @@ export class Gen3MemoryMonitor {
     const hasSpecies = (miscFlags & 0x02) !== 0;
     if (isBadEgg || !hasSpecies) return null;
 
-    const speciesId = view.getUint16(0x28, true);
-    if (speciesId < 1 || speciesId > 2047) return null;
+    const rawSpeciesId = view.getUint16(0x28, true);
+    if (rawSpeciesId < 1 || rawSpeciesId > 2047) return null;
 
     const level = bytes[0x58];
     if (level < 1 || level > 100) return null;
+    if (bytes[0x59] !== 0xff) return null;
+
+    const move1 = view.getUint16(0x34, true);
+    if (move1 < 1 || move1 > 1000) return null;
 
     const hp = view.getUint16(0x23, true);
     const maxHp = view.getUint16(0x5a, true);
@@ -283,12 +291,13 @@ export class Gen3MemoryMonitor {
     const heldItem = view.getUint16(0x2a, true);
     const statusCondition = bytes[0x57];
     const nickname = decodeGbaString(bytes.subarray(0x08, 0x12)).trim();
+    const speciesId = getQuetzalNationalId(rawSpeciesId);
 
-    let speciesName = this.romCatalog
-      ? this.romCatalog.getSpeciesName(speciesId)
-      : getSpeciesName(speciesId);
+    let speciesName =
+      getQuetzalSpeciesName(rawSpeciesId) ||
+      (this.romCatalog ? this.romCatalog.getSpeciesName(speciesId) : getSpeciesName(speciesId));
 
-    // Se a ROM não expôs tabela de nomes até Gen 9, usa o próprio apelido padrão da espécie (ex.: "Dreepy")
+    // Se ainda não houver nome conhecido, usa o apelido caso pareça nome padrão da espécie
     if ((!speciesName || speciesName.startsWith('Pokémon #')) && nickname && /^[A-Za-z0-9\s.'♂♀-]+$/.test(nickname)) {
       speciesName = nickname
         .toLowerCase()
@@ -300,10 +309,10 @@ export class Gen3MemoryMonitor {
       rawPid,
       otId,
       slotAddress,
-      internalSpeciesId: speciesId,
+      internalSpeciesId: rawSpeciesId,
       heldItem,
       speciesId,
-      speciesName: speciesName || `Pokémon #${speciesId}`,
+      speciesName: speciesName || `Pokémon #${rawSpeciesId}`,
       nickname,
       // Quetzal não guarda metLocation na estrutura compacta de 104 bytes; resolvido via rota atual no tick()
       routeId: null,
@@ -494,7 +503,82 @@ export class Gen3MemoryMonitor {
     return boxed;
   }
 
+  /**
+   * Localiza gSaveBlock1Ptr e gSaveBlock2Ptr do Pokémon Quetzal na IWRAM (32 KB),
+   * onde o par (sb1, sb2, storage) pode ficar fora do offset vanilla 0x03005D8C (ex.: 0x030052CC).
+   * No Quetzal, coordenadas e mapa ficam em SaveBlock1 + 0x470 (posX, posY, mapGroup, mapNum).
+   */
+  resolveQuetzalSaveBlocks() {
+    const isValidPtr = (p) => p >= 0x02000000 && p <= 0x0203F800 && (p & 3) === 0;
+    const checkPair = (sb1, sb2) => {
+      if (!isValidPtr(sb1) || !isValidPtr(sb2) || sb1 === sb2) return false;
+      const sb1Head = this.bridge.readBytes(sb1 + 0x470, 6);
+      const sb2Head = this.bridge.readBytes(sb2, 0x18);
+      if (!sb1Head || sb1Head.length < 6 || !sb2Head || sb2Head.length < 0x18) return false;
+      const posX = sb1Head[0] | (sb1Head[1] << 8);
+      const posY = sb1Head[2] | (sb1Head[3] << 8);
+      const mapGroup = sb1Head[4];
+      const mapNum = sb1Head[5];
+      if (posX >= 512 || posY >= 512 || mapGroup > 45 || mapNum > 140) return false;
+      const mins = sb2Head[0x14];
+      const secs = sb2Head[0x15];
+      const frames = sb2Head[0x16];
+      if (mins > 59 || secs > 59 || frames > 59) return false;
+      return true;
+    };
+
+    if (this._quetzalSbPtrs) {
+      const sb1 = this.readU32(this._quetzalSbPtrs.sb1PtrAddr);
+      const sb2 = this.readU32(this._quetzalSbPtrs.sb2PtrAddr);
+      if (checkPair(sb1, sb2)) {
+        return { sb1Addr: sb1, sb2Addr: sb2 };
+      }
+      this._quetzalSbPtrs = null;
+    }
+
+    // Tenta offset conhecido do Quetzal (0x030052CC) e fallback vanilla (0x03005D8C)
+    for (const baseAddr of [0x030052CC, this.offsets.saveBlock1Ptr]) {
+      const sb1 = this.readU32(baseAddr);
+      const sb2 = this.readU32(baseAddr + 4);
+      if (checkPair(sb1, sb2)) {
+        this._quetzalSbPtrs = { sb1PtrAddr: baseAddr, sb2PtrAddr: baseAddr + 4 };
+        return { sb1Addr: sb1, sb2Addr: sb2 };
+      }
+    }
+
+    // Varredura rápida na IWRAM (32 KB) pelo trio (sb1Ptr, sb2Ptr, storagePtr)
+    const iwram = this.bridge.readBytes(0x03000000, 0x8000);
+    if (iwram && iwram.length >= 0x8000) {
+      const dv = new DataView(iwram.buffer, iwram.byteOffset, iwram.byteLength);
+      for (let off = 0; off <= 0x8000 - 12; off += 4) {
+        const sb1 = dv.getUint32(off, true);
+        if (!isValidPtr(sb1)) continue;
+        const sb2 = dv.getUint32(off + 4, true);
+        if (!isValidPtr(sb2) || sb1 === sb2) continue;
+        const storage = dv.getUint32(off + 8, true);
+        if (!isValidPtr(storage) || storage === sb1 || storage === sb2) continue;
+        if (checkPair(sb1, sb2)) {
+          this._quetzalSbPtrs = {
+            sb1PtrAddr: 0x03000000 + off,
+            sb2PtrAddr: 0x03000000 + off + 4
+          };
+          return { sb1Addr: sb1, sb2Addr: sb2 };
+        }
+      }
+    }
+
+    return null;
+  }
+
   readCurrentRouteId() {
+    if (this.isQuetzal) {
+      const ptrs = this.resolveQuetzalSaveBlocks();
+      if (!ptrs) return null;
+      const loc = this.bridge.readBytes(ptrs.sb1Addr + 0x474, 2);
+      if (!loc || loc.length < 2) return null;
+      return mapCoordsToRouteId(this.gameVersion, loc[0], loc[1]);
+    }
+
     const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
     if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
 
@@ -511,10 +595,22 @@ export class Gen3MemoryMonitor {
   readPlayerPose() {
     if (!this.bridge.isReady()) return null;
 
-    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    let sb1Addr = 0;
+    let sb2Addr = 0;
+    let coordOffset = 0;
+    if (this.isQuetzal) {
+      const ptrs = this.resolveQuetzalSaveBlocks();
+      if (!ptrs) return null;
+      sb1Addr = ptrs.sb1Addr;
+      sb2Addr = ptrs.sb2Addr;
+      coordOffset = 0x470;
+    } else {
+      sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+      sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
+    }
     if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
 
-    const header = this.bridge.readBytes(sb1Addr, 6);
+    const header = this.bridge.readBytes(sb1Addr + coordOffset, 6);
     if (!header || header.length < 6) return null;
 
     let x = ((header[0x00] | (header[0x01] << 8)) << 16) >> 16;
@@ -529,7 +625,7 @@ export class Gen3MemoryMonitor {
     let facing = 'down';
     let moving = false;
 
-    if (this.offsets.objectEventsBase) {
+    if (!this.isQuetzal && this.offsets.objectEventsBase) {
       const obj = this.bridge.readBytes(this.offsets.objectEventsBase, 0x20);
       if (obj && obj.length >= 0x19) {
         const active = (obj[0] & 0x01) !== 0;
@@ -565,13 +661,12 @@ export class Gen3MemoryMonitor {
     this._lastPoseCoords = { x, y, mapGroup, mapNum };
 
     let gender = 0;
-    const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
     if (sb2Addr >= 0x02000000 && sb2Addr <= 0x0203F800) {
       const g = this.readU8(sb2Addr + 0x08);
       if (g <= 1) gender = g;
     }
 
-    const inBattle = this.isInActiveBattle();
+    const inBattle = this.isQuetzal ? false : this.isInActiveBattle();
     const routeId = mapCoordsToRouteId(this.gameVersion, mapGroup, mapNum);
 
     return {
@@ -591,11 +686,10 @@ export class Gen3MemoryMonitor {
    * Lê a contagem de insígnias de ginásio (0..8) a partir das Event Flags da SaveBlock1.
    */
   readBadgeCount() {
-    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
-    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return 0;
-
     if (this.isQuetzal) {
-      const raw = this.bridge.readBytes(sb1Addr + QUETZAL_OFFSETS.badgeOffsetInSb1, 2);
+      const ptrs = this.resolveQuetzalSaveBlocks();
+      if (!ptrs) return 0;
+      const raw = this.bridge.readBytes(ptrs.sb1Addr + QUETZAL_OFFSETS.badgeOffsetInSb1, 2);
       if (!raw || raw.length < 2) return 0;
       const bits = raw[0] | (raw[1] << 8);
       const mask = (bits >>> 7) & 0xff;
@@ -605,6 +699,9 @@ export class Gen3MemoryMonitor {
       }
       return count;
     }
+
+    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return 0;
 
     const startFlag = this.offsets.badgeFlagStart;
     const baseByte = this.offsets.flagsOffset + (startFlag >> 3);
@@ -622,6 +719,11 @@ export class Gen3MemoryMonitor {
   }
 
   readPlayerTrainerId() {
+    if (this.isQuetzal) {
+      const ptrs = this.resolveQuetzalSaveBlocks();
+      if (!ptrs) return 0;
+      return this.readU32(ptrs.sb2Addr + 0x0A);
+    }
     const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
     if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800) return 0;
     return this.readU32(sb2Addr + 0x0A);
@@ -944,6 +1046,7 @@ export class Gen3MemoryMonitor {
    * validamos gBattleOutcome === 0 e gMain.inBattle (quando a IWRAM real está localizada).
    */
   isInActiveBattle(rawBattleFlags = null) {
+    if (this.isQuetzal) return false;
     const battleFlags = rawBattleFlags !== null ? rawBattleFlags : this.readU32(this.offsets.battleTypeFlags);
     if (battleFlags === 0) return false;
 
