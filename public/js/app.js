@@ -3405,20 +3405,25 @@ class SoulLinkApp {
       if (roomConsole === 'nds') {
         this.gen5Monitor.setGameVersion(room.gameVersion || 'bw');
         this.updateRoutePanelVisibility(this.ndsRomLoaded, this.ndsRomLoaded);
-        if (this.ndsBridge.isReady() && me && !me.romHash) {
-          this.socket.send({
-            type: 'ROM_LOADED',
-            romHash: this.ndsBridge.romHash || 'loaded',
-            romTitle: this.ndsBridge.romHeader?.gameName || this.ndsBridge.romName
-          });
-        }
       } else {
         this.updateRoutePanelVisibility(this.romLoaded, this.romLoaded);
-        if (this.bridge.isReady() && me && !me.romHash) {
+      }
+    }
+
+    // Reanuncia ROM local se o servidor limpou romHash numa reconexão transitória (evita loop com assinatura)
+    if (me) {
+      const localHasRom = roomConsole === 'nds' ? this.ndsBridge.isReady() : this.bridge.isReady();
+      if (localHasRom && !me.romHash && this.socket?.connected) {
+        const now = Date.now();
+        if (!this._lastRomReannounceAt || now - this._lastRomReannounceAt > 1500) {
+          this._lastRomReannounceAt = now;
           this.socket.send({
             type: 'ROM_LOADED',
-            romHash: this.bridge.romHash || 'loaded',
-            romTitle: this.romCatalog?.header?.gameName || this.bridge.romName
+            romHash: (roomConsole === 'nds' ? this.ndsBridge.romHash : this.bridge.romHash) || 'loaded',
+            romTitle:
+              roomConsole === 'nds'
+                ? (this.ndsBridge.romHeader?.gameName || this.ndsBridge.romName)
+                : (this.romCatalog?.header?.gameName || this.bridge.romName)
           });
         }
       }
@@ -4340,10 +4345,18 @@ class SoulLinkApp {
 
       const renderPlayerCard = (m, routesObj) => {
         const isMe = m.id === this.playerId;
+        const localHasRom = isNds ? this.ndsRomLoaded : this.romLoaded;
+        const liveHasRom = isMe ? localHasRom : Boolean(m.connected && m.romHash);
+        const liveRomTitle = isMe
+          ? (localHasRom
+              ? (isNds ? (this.ndsBridge?.romHeader?.gameName || this.ndsBridge?.romName) : (this.romCatalog?.header?.gameName || this.bridge?.romName))
+              : null)
+          : (m.connected ? m.romTitle : null);
         const livePartner = !isMe ? this.partnerStates.get(m.id) : null;
-        const effectivePose = isMe ? this.localPose : (livePartner?.pose || m.pose);
+        const effectivePose = isMe ? (localHasRom ? this.localPose : null) : (m.connected ? (livePartner?.pose || m.pose) : null);
         const sameMapAsMe =
           !isMe &&
+          localHasRom &&
           this.localPose &&
           effectivePose &&
           this.localPose.mapGroup === effectivePose.mapGroup &&
@@ -4351,7 +4364,13 @@ class SoulLinkApp {
 
         const badgeCount = livePartner?.badges ?? m.badges ?? 0;
         let presenceHtml = '';
-        if (effectivePose) {
+        if (!m.connected && !isMe) {
+          presenceHtml = `
+            <div class="player-presence-line">
+              <span class="muted">Desconectado</span>
+            </div>
+          `;
+        } else if (effectivePose) {
           const locName = escapeHtml(this.getRouteNameById(effectivePose.routeId));
           const stateClass = effectivePose.inBattle
             ? 'presence-battle'
@@ -4366,13 +4385,19 @@ class SoulLinkApp {
           presenceHtml = `
             <div class="player-presence-line">
               <span class="${stateClass}">${statePrefix} · ${locName}</span>
-              ${m.romTitle ? `<span class="mono" style="font-size:10px; color:var(--text-muted);">${escapeHtml(m.romTitle.replace(/^Pokémon\s+/i, ''))}</span>` : ''}
+              ${liveRomTitle ? `<span class="mono" style="font-size:10px; color:var(--text-muted);">${escapeHtml(liveRomTitle.replace(/^Pokémon\s+/i, ''))}</span>` : ''}
             </div>
           `;
-        } else if (m.romTitle) {
+        } else if (liveHasRom && liveRomTitle) {
           presenceHtml = `
             <div class="player-presence-line">
-              <span>Cartucho: ${escapeHtml(m.romTitle)}</span>
+              <span>Cartucho: ${escapeHtml(liveRomTitle)}</span>
+            </div>
+          `;
+        } else if (!liveHasRom) {
+          presenceHtml = `
+            <div class="player-presence-line">
+              <span class="muted">Nenhuma ROM carregada</span>
             </div>
           `;
         }
@@ -4409,6 +4434,8 @@ class SoulLinkApp {
               `;
             })
             .join('')}</div>`;
+        } else if (!liveHasRom) {
+          partyHtml = `<div class="muted">${isMe ? 'Carregue sua ROM para sincronizar sua equipe.' : (!m.connected ? 'Desconectado.' : 'Aguardando carregar a ROM...')}</div>`;
         } else {
           partyHtml = `<div class="muted">Aguardando detecção automática da equipe...</div>`;
         }
@@ -4451,7 +4478,9 @@ class SoulLinkApp {
           const playersList = this.room.players || [];
           const otherPlayers = playersList.filter((p) => p.id !== this.playerId);
           const maxRoomPlayers = scLink.maxRoomPlayers || this.room.formatMeta?.maxPlayers || 2;
-          const hashes = playersList.map((p) => p.romHash).filter(Boolean);
+          const hashes = playersList
+            .map((p) => (p.id === this.playerId ? (this.romLoaded ? this.bridge.romHash : '') : (p.connected ? p.romHash : '')))
+            .filter(Boolean);
           const romMismatch = hashes.length >= 2 && new Set(hashes).size > 1;
           const iAmInLink = linkActive && (scLink.p1PlayerId === this.playerId || scLink.p2PlayerId === this.playerId);
           const linkFullForMe = linkActive && !iAmInLink;
@@ -4500,21 +4529,25 @@ class SoulLinkApp {
 
           const playersRows = playersList
             .map((p) => {
+              const isMeRow = p.id === this.playerId;
+              const hasRom = isMeRow ? this.romLoaded : Boolean(p.connected && p.romHash);
               const isP1 = linkActive && scLink.p1PlayerId === p.id;
               const isP2 = linkActive && scLink.p2PlayerId === p.id;
               const isReady = readyIds.includes(p.id);
-              const stateText = isP1
-                ? 'P1 Conectado'
-                : isP2
-                  ? 'P2 Conectado'
-                  : isReady
-                    ? 'Pronto'
-                    : p.romHash
-                      ? 'ROM carregada'
-                      : 'Sem ROM';
+              const stateText = !p.connected && !isMeRow
+                ? 'Desconectado'
+                : isP1
+                  ? 'P1 Conectado'
+                  : isP2
+                    ? 'P2 Conectado'
+                    : isReady
+                      ? 'Pronto'
+                      : hasRom
+                        ? 'ROM carregada'
+                        : 'Sem ROM';
               return `
                 <div class="story-coop-meta-row">
-                  <span>${escapeHtml(p.name)}${p.id === this.playerId ? ' (você)' : ''}</span>
+                  <span>${escapeHtml(p.name)}${isMeRow ? ' (você)' : ''}</span>
                   <span>${escapeHtml(stateText)}</span>
                 </div>
               `;

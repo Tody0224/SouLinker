@@ -974,6 +974,8 @@ wss.on('connection', (ws) => {
         currentPlayer.connected = false;
         currentPlayer.ws = null;
         currentPlayer.pose = null;
+        currentPlayer.romHash = null;
+        currentPlayer.romTitle = null;
         if (rooms.has(currentRoom.id)) {
           cleanupPlayerLinkCable(currentRoom, currentPlayer, 'partner_disconnected');
           const leftPayload = JSON.stringify({
@@ -991,9 +993,16 @@ wss.on('connection', (ws) => {
 
       let player = room.players.find((p) => p.id === playerId);
       if (player) {
+        const isFreshSocket = player.ws !== ws;
         player.name = playerName;
         player.connected = true;
         player.ws = ws;
+        if (isFreshSocket) {
+          // Ao recarregar a página, o navegador começa sem ROM; se for apenas reconexão rápida, o cliente reenvia ROM_LOADED.
+          player.romHash = null;
+          player.romTitle = null;
+          player.pose = null;
+        }
       } else {
         const isCoop = isCoopRoom(room);
         let chosenTeam = null;
@@ -2306,6 +2315,8 @@ wss.on('connection', (ws) => {
       currentPlayer.connected = false;
       currentPlayer.ws = null;
       currentPlayer.pose = null;
+      currentPlayer.romHash = null;
+      currentPlayer.romTitle = null;
       const leftPayload = JSON.stringify({
         type: 'PARTNER_LEFT',
         playerId: currentPlayer.id

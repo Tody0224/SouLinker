@@ -953,6 +953,12 @@ test('WebSocket GBA Quetzal peer-to-peer Cabo Link mediator (no GBA screen strea
     guest.close();
     const dropEnded = await host.nextMessage((m) => m.type === 'LINK_SESSION_ENDED');
     assert.equal(dropEnded.reason, 'partner_disconnected');
+    const afterDrop = await host.nextMessage(
+      (m) => m.type === 'ROOM_STATE' && m.room.players.find((p) => p.id === 'qz-guest')?.connected === false
+    );
+    const droppedGuest = afterDrop.room.players.find((p) => p.id === 'qz-guest');
+    assert.equal(droppedGuest.romHash, null);
+    assert.equal(droppedGuest.romTitle, null);
 
     // 7. Host erases save -> RESET_RUN_RECORDS wipes routes, party, badges, and progressSync
     host.sendJson({ type: 'RESET_RUN_RECORDS', clearGroup: true, reason: 'save_erased' });
