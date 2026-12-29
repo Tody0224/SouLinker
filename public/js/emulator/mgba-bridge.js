@@ -121,10 +121,48 @@ export function isValidGen3PokemonAt(heap, slotAddr) {
   return computedChecksum === storedChecksum;
 }
 
+/**
+ * Valida uma estrutura de Pokémon da equipe do Pokémon Quetzal (104 bytes, sem criptografia).
+ * Layout confirmado em Quetzal:
+ *  - 0x00: PID (u32), 0x04: OT ID (u32), 0x13: flags (bit 1 = hasSpecies, bit 0 = isBadEgg)
+ *  - 0x23: currentHp (u16 LE desalinhado), 0x28: species (u16 LE, 1..2047)
+ *  - 0x58: level (u8, 1..100), 0x59: 0xFF (mail), 0x5A..0x65: 6 stats (u16 LE, 1..999)
+ */
+export function isValidQuetzalPokemonAt(heap, slotAddr) {
+  if (!heap || slotAddr < 0 || slotAddr + 104 > heap.length) return false;
+
+  const miscFlags = heap[slotAddr + 0x13];
+  if ((miscFlags & 0x03) !== 0x02) return false;
+
+  const pid = readU32LE(heap, slotAddr);
+  const otId = readU32LE(heap, slotAddr + 0x04);
+  if (pid === 0 && otId === 0) return false;
+
+  const species = heap[slotAddr + 0x28] | (heap[slotAddr + 0x29] << 8);
+  if (species < 1 || species > 2047) return false;
+
+  const level = heap[slotAddr + 0x58];
+  if (level < 1 || level > 100) return false;
+
+  const currentHp = heap[slotAddr + 0x23] | (heap[slotAddr + 0x24] << 8);
+  const maxHp = heap[slotAddr + 0x5a] | (heap[slotAddr + 0x5b] << 8);
+  if (maxHp < 1 || maxHp > 999 || currentHp > maxHp) return false;
+
+  for (let off = 0x5c; off <= 0x64; off += 2) {
+    const stat = heap[slotAddr + off] | (heap[slotAddr + off + 1] << 8);
+    if (stat < 1 || stat > 999) return false;
+  }
+
+  return true;
+}
+
 export const GEN3_EWRAM_LAYOUTS = [
   { version: 'emerald', countOff: 0x0244E9, partyOff: 0x0244EC, sb1PtrOff: 0x005D8C, sb2PtrOff: 0x005D90, storagePtrOff: 0x005D94 },
   { version: 'firered', countOff: 0x024029, partyOff: 0x024284, sb1PtrOff: 0x005008, sb2PtrOff: 0x00500C, storagePtrOff: 0x005010 }
 ];
+
+const QUETZAL_DEFAULT_COUNT_OFF = 0x0235B5;
+const QUETZAL_DEFAULT_PARTY_OFF = 0x0235B8;
 
 function readU32LE(heap, off) {
   return (heap[off] | (heap[off + 1] << 8) | (heap[off + 2] << 16) | (heap[off + 3] << 24)) >>> 0;
@@ -135,7 +173,7 @@ function readU32LE(heap, off) {
  * No mGBA WASM (Emscripten), buffers grandes via mmap sao alinhados em 64 KB (65536 bytes),
  * tornando a varredura praticamente instantanea (< 1 ms).
  */
-export function scanEwramInHeap(heap, preferredVersion = null, { deep = true } = {}) {
+export function scanEwramInHeap(heap, preferredVersion = null, { deep = true, isQuetzal = false } = {}) {
   if (!heap || heap.length < 0x40000) return null;
   const maxBase = heap.length - 0x40000;
 
@@ -156,6 +194,18 @@ export function scanEwramInHeap(heap, preferredVersion = null, { deep = true } =
         if (stride === 4096 && (base & 0xffff) === 0) continue;
         if (stride === 16 && (base & 0xfff) === 0) continue;
         if (stride === 8 && (base & 0xf) === 0) continue;
+
+        if (isQuetzal && layout.version === 'emerald') {
+          const qCount = heap[base + QUETZAL_DEFAULT_COUNT_OFF];
+          if (qCount >= 1 && qCount <= 6) {
+            const qSlot0 = base + QUETZAL_DEFAULT_PARTY_OFF;
+            if (isValidQuetzalPokemonAt(heap, qSlot0)) {
+              if (qCount < 2 || isValidQuetzalPokemonAt(heap, qSlot0 + 104)) {
+                return { base, layout };
+              }
+            }
+          }
+        }
 
         const count = heap[base + countOff];
         if (count < 1 || count > 6) continue;
@@ -180,13 +230,29 @@ export function scanEwramInHeap(heap, preferredVersion = null, { deep = true } =
   return null;
 }
 
-function isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage) {
+function isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage, { isQuetzal = false } = {}) {
   if (!heap || ewramBase < 0 || ewramBase + 0x40000 > heap.length) return false;
   const sb1Local = ewramBase + (sb1 & 0x03ffff);
   const sb2Local = ewramBase + (sb2 & 0x03ffff);
   const storageLocal = ewramBase + (storage & 0x03ffff);
   if (sb1Local + 0x10 > heap.length || sb2Local + 0x20 > heap.length || storageLocal + 4 > heap.length) {
     return false;
+  }
+
+  const posX = heap[sb1Local] | (heap[sb1Local + 1] << 8);
+  const posY = heap[sb1Local + 2] | (heap[sb1Local + 3] << 8);
+  if (posX >= 512 || posY >= 512) return false;
+
+  // Layout específico do Pokémon Quetzal:
+  // sb2+0x08 = skin do personagem (0..200+), sb2+0x10 = hours(u16), sb2+0x14 = mins(<=59), sb2+0x15 = secs(<=59), sb2+0x16 = frames(<=59), storage[0] = currentBox (0..67)
+  if (isQuetzal) {
+    const qMins = heap[sb2Local + 0x14];
+    const qSecs = heap[sb2Local + 0x15];
+    const qFrames = heap[sb2Local + 0x16];
+    const qBox = heap[storageLocal];
+    if (qMins <= 59 && qSecs <= 59 && qFrames <= 59 && qBox <= 67) {
+      return true;
+    }
   }
 
   const gender = heap[sb2Local + 0x08];
@@ -197,8 +263,6 @@ function isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage) {
   const opt14 = heap[sb2Local + 0x14];
   const opt15 = heap[sb2Local + 0x15];
   const currentBox = readU32LE(heap, storageLocal);
-  const posX = heap[sb1Local] | (heap[sb1Local + 1] << 8);
-  const posY = heap[sb1Local + 2] | (heap[sb1Local + 3] << 8);
 
   if (
     gender > 1 ||
@@ -209,9 +273,7 @@ function isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage) {
     (opt14 & 0x07) > 2 ||
     (opt14 >>> 3) > 19 ||
     (opt15 & 0xf0) !== 0 ||
-    currentBox > 13 ||
-    posX >= 512 ||
-    posY >= 512
+    currentBox > 13
   ) {
     return false;
   }
@@ -240,11 +302,17 @@ function romHeaderMatchesAt(heap, romPtr, romBytes) {
   return true;
 }
 
-function hasLiveSaveBlockSignal(heap, ewramBase, sb2, layout) {
+function hasLiveSaveBlockSignal(heap, ewramBase, sb2, layout, { isQuetzal = false } = {}) {
   const sb2Local = ewramBase + (sb2 & 0x03ffff);
   if (heap[sb2Local + 0x14] !== 0) return true; // SetDefaultOptions() grava 0x01 (MID) ou 0x02 (FAST)
   if (heap[sb2Local] !== 0 && heap[sb2Local] !== 0xff) return true; // playerName preenchido
   if (readU32LE(heap, sb2Local + 0x0a) !== 0) return true; // trainerId preenchido
+  if (isQuetzal) {
+    const qCount = heap[ewramBase + QUETZAL_DEFAULT_COUNT_OFF];
+    if (qCount >= 1 && qCount <= 6 && isValidQuetzalPokemonAt(heap, ewramBase + QUETZAL_DEFAULT_PARTY_OFF)) {
+      return true;
+    }
+  }
   if (layout && heap[ewramBase + layout.countOff] >= 1 && heap[ewramBase + layout.countOff] <= 6) {
     if (isValidGen3PokemonAt(heap, ewramBase + layout.partyOff)) return true;
   }
@@ -256,12 +324,15 @@ function hasLiveSaveBlockSignal(heap, ewramBase, sb2, layout) {
  * checando primeiro o ponteiro direto `struct GBAMemory` do mGBA (`wram, iwram`), depois regiões
  * adjacentes e por fim páginas alinhadas e varredura rápida em Uint32Array.
  */
-export function scanIwramInHeap(heap, ewramBase, layout, { deep = true } = {}) {
+export function scanIwramInHeap(heap, ewramBase, layout, { deep = true, isQuetzal = false } = {}) {
   if (!heap || ewramBase === null || !layout || heap.length < 0x8000) return null;
 
   const maxBase = heap.length - 0x8000;
   const { sb1PtrOff, sb2PtrOff, storagePtrOff, partyOff } = layout;
-  const partyOtId = readU32LE(heap, ewramBase + partyOff + 0x04);
+  const partyOtId = readU32LE(
+    heap,
+    ewramBase + (isQuetzal ? QUETZAL_DEFAULT_PARTY_OFF : partyOff) + 0x04
+  );
 
   const checkIwramBase = (base) => {
     if (base < 0 || base > maxBase || base === ewramBase) return 0;
@@ -269,7 +340,7 @@ export function scanIwramInHeap(heap, ewramBase, layout, { deep = true } = {}) {
     const sb2 = readU32LE(heap, base + sb2PtrOff);
     const storage = readU32LE(heap, base + storagePtrOff);
     if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) return 0;
-    if (!isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage)) return 0;
+    if (!isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage, { isQuetzal })) return 0;
     const sb2Local = ewramBase + (sb2 & 0x03ffff);
     const trainerId = readU32LE(heap, sb2Local + 0x0a);
     if (partyOtId !== 0 && trainerId === partyOtId) return 2; // match exato
@@ -336,7 +407,7 @@ export function scanIwramInHeap(heap, ewramBase, layout, { deep = true } = {}) {
  * Usa a assinatura única do trio consecutivo (gSaveBlock1Ptr, gSaveBlock2Ptr, gPokemonStoragePtr)
  * em IWRAM e resolve a EWRAM via `struct GBAMemory` do mGBA ou páginas válidas de SaveBlock2.
  */
-export function scanSaveBlockPairInHeap(heap, preferredVersion = null, romBytes = null, { deep = false } = {}) {
+export function scanSaveBlockPairInHeap(heap, preferredVersion = null, romBytes = null, { deep = false, isQuetzal = false } = {}) {
   if (!heap || heap.length < 0x48000 || (heap.byteOffset & 3) !== 0) return null;
 
   const layouts = preferredVersion
@@ -359,8 +430,8 @@ export function scanSaveBlockPairInHeap(heap, preferredVersion = null, romBytes 
       if (wramCand > 0 && wramCand <= maxEwramBase && wramCand !== iwramBase && (wramCand & 3) === 0) {
         const romCand = u32[i + 1];
         const exactRomMatch = romHeaderMatchesAt(heap, romCand, romBytes);
-        if (isValidGen3SaveBlockDataAt(heap, wramCand, sb1, sb2, storage)) {
-          if (exactRomMatch || hasLiveSaveBlockSignal(heap, wramCand, sb2, layout)) {
+        if (isValidGen3SaveBlockDataAt(heap, wramCand, sb1, sb2, storage, { isQuetzal })) {
+          if (exactRomMatch || hasLiveSaveBlockSignal(heap, wramCand, sb2, layout, { isQuetzal })) {
             return wramCand;
           }
         }
@@ -372,8 +443,8 @@ export function scanSaveBlockPairInHeap(heap, preferredVersion = null, romBytes 
       if (
         adj >= 0 &&
         adj <= maxEwramBase &&
-        isValidGen3SaveBlockDataAt(heap, adj, sb1, sb2, storage) &&
-        hasLiveSaveBlockSignal(heap, adj, sb2, layout)
+        isValidGen3SaveBlockDataAt(heap, adj, sb1, sb2, storage, { isQuetzal }) &&
+        hasLiveSaveBlockSignal(heap, adj, sb2, layout, { isQuetzal })
       ) {
         return adj;
       }
@@ -385,8 +456,8 @@ export function scanSaveBlockPairInHeap(heap, preferredVersion = null, romBytes 
         if (stride === 4096 && (eBase & 0xffff) === 0) continue;
         if (eBase === iwramBase) continue;
         if (
-          isValidGen3SaveBlockDataAt(heap, eBase, sb1, sb2, storage) &&
-          hasLiveSaveBlockSignal(heap, eBase, sb2, layout) &&
+          isValidGen3SaveBlockDataAt(heap, eBase, sb1, sb2, storage, { isQuetzal }) &&
+          hasLiveSaveBlockSignal(heap, eBase, sb2, layout, { isQuetzal }) &&
           !romHeaderMatchesAt(heap, eBase, romBytes)
         ) {
           return eBase;
@@ -1830,7 +1901,7 @@ export class MgbaBridge {
       const storage = readU32LE(heap, this.cachedIwramBase + storagePtrOff);
       if (
         isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
-        isValidGen3SaveBlockDataAt(heap, this.cachedEwramBase, sb1, sb2, storage)
+        isValidGen3SaveBlockDataAt(heap, this.cachedEwramBase, sb1, sb2, storage, { isQuetzal: Boolean(this.isQuetzal) })
       ) {
         // No Cabo Link, garante que o cache não apontou acidentalmente para o núcleo do parceiro
         if (
@@ -1845,6 +1916,13 @@ export class MgbaBridge {
             return false;
           }
         }
+        return true;
+      }
+    }
+
+    if (this.isQuetzal) {
+      const qCount = heap[this.cachedEwramBase + QUETZAL_DEFAULT_COUNT_OFF];
+      if (qCount >= 1 && qCount <= 6 && isValidQuetzalPokemonAt(heap, this.cachedEwramBase + QUETZAL_DEFAULT_PARTY_OFF)) {
         return true;
       }
     }
@@ -1891,6 +1969,16 @@ export class MgbaBridge {
       if ((base & 0xfff) !== 0) {
         for (let li = 0; li < layouts.length; li++) {
           const layout = layouts[li];
+          if (this.isQuetzal && layout.version === 'emerald') {
+            const qCount = heap[base + QUETZAL_DEFAULT_COUNT_OFF];
+            if (qCount >= 1 && qCount <= 6) {
+              const qSlot0 = base + QUETZAL_DEFAULT_PARTY_OFF;
+              if (isValidQuetzalPokemonAt(heap, qSlot0) && (qCount < 2 || isValidQuetzalPokemonAt(heap, qSlot0 + 104))) {
+                this._ewramDeepCursor = 0;
+                return { base, layout };
+              }
+            }
+          }
           const count = heap[base + layout.countOff];
           if (count < 1 || count > 6) continue;
           const slot0 = base + layout.partyOff;
@@ -1918,7 +2006,8 @@ export class MgbaBridge {
     if (!heap || ewramBase === null || !layout || heap.length < 0x8000) return null;
     const maxBase = heap.length - 0x8000;
     const { sb1PtrOff, sb2PtrOff, storagePtrOff, partyOff } = layout;
-    const partyOtId = readU32LE(heap, ewramBase + partyOff + 0x04);
+    const isQuetzal = Boolean(this.isQuetzal);
+    const partyOtId = readU32LE(heap, ewramBase + (isQuetzal ? QUETZAL_DEFAULT_PARTY_OFF : partyOff) + 0x04);
 
     const t0 = performance.now();
     let base = this._iwramDeepCursor;
@@ -1933,7 +2022,7 @@ export class MgbaBridge {
         const storage = readU32LE(heap, base + storagePtrOff);
         if (
           isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
-          isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage)
+          isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage, { isQuetzal })
         ) {
           const sb2Local = ewramBase + (sb2 & 0x03ffff);
           const trainerId = readU32LE(heap, sb2Local + 0x0a);
@@ -1969,6 +2058,8 @@ export class MgbaBridge {
     if (now - this.lastScanAt < minInterval) return;
     this.lastScanAt = now;
 
+    const isQuetzal = Boolean(this.isQuetzal);
+
     if (!this.isCachedEwramValid(heap)) {
       this.cachedEwramBase = null;
       this.cachedIwramBase = null;
@@ -1998,7 +2089,7 @@ export class MgbaBridge {
       }
 
       // 1) Varredura rápida alinhada 64KB/4KB por equipe (1..6 Pokémon)
-      let found = scanEwramInHeap(heap, this.preferredGameVersion, { deep: false });
+      let found = scanEwramInHeap(heap, this.preferredGameVersion, { deep: false, isQuetzal });
       if (found) {
         this.cachedEwramBase = found.base;
         this.detectedLayout = found.layout;
@@ -2006,7 +2097,8 @@ export class MgbaBridge {
       } else {
         // 2) Detecção rápida por SaveBlockPtrs (deep só em heaps pequenos no single-player)
         const pair = scanSaveBlockPairInHeap(heap, this.preferredGameVersion, this._lastRomBytes, {
-          deep: heap.length <= 32 * 1024 * 1024
+          deep: heap.length <= 32 * 1024 * 1024,
+          isQuetzal
         });
         if (pair) {
           this.cachedEwramBase = pair.ewramBase;
@@ -2026,7 +2118,7 @@ export class MgbaBridge {
     }
 
     if (this.cachedEwramBase !== null && this.cachedIwramBase === null && this.detectedLayout) {
-      let foundIwram = scanIwramInHeap(heap, this.cachedEwramBase, this.detectedLayout, { deep: false });
+      let foundIwram = scanIwramInHeap(heap, this.cachedEwramBase, this.detectedLayout, { deep: false, isQuetzal });
       if (foundIwram === null) {
         foundIwram = this._scanIwramChunkBudgeted(heap, this.cachedEwramBase, this.detectedLayout, 2.5);
       }
@@ -2064,6 +2156,9 @@ export class MgbaBridge {
   }
 
   readBytes(gbaAddress, length) {
+    if (typeof this.externalMemoryReader === 'function') {
+      return this.externalMemoryReader(gbaAddress, length);
+    }
     const heap = this.getHeapU8();
     if (this.mode === 'WASM' && heap) {
       const ptr = this.resolveWasmPointer(gbaAddress);

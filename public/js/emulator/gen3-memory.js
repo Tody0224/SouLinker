@@ -57,6 +57,13 @@ export const GEN3_OFFSETS = {
   }
 };
 
+export const QUETZAL_OFFSETS = {
+  partyCount: 0x020235B5,
+  partyBase: 0x020235B8,
+  partySlotSize: 104,
+  badgeOffsetInSb1: 0x014F // bit 7 de 0x14F + bits 0..6 de 0x150 (Hoenn badges no Quetzal)
+};
+
 const SUBSTRUCTURE_ORDERS = [
   'GAEM', 'GAME', 'GEAM', 'GEMA', 'GMAE', 'GMEA',
   'AGEM', 'AGME', 'AEGM', 'AEMG', 'AMGE', 'AMEG',
@@ -102,6 +109,8 @@ export class Gen3MemoryMonitor {
     this.injectedPartnerPids = new Set();
     this.appliedInitialSetDefault = false;
     this.isRomHack = false;
+    this.isQuetzal = false;
+    this._quetzalPartyLoc = null;
     this._decBuf = new Uint8Array(48);
     this._decView = new DataView(this._decBuf.buffer);
   }
@@ -113,7 +122,9 @@ export class Gen3MemoryMonitor {
 
   setRomCatalog(catalog) {
     this.romCatalog = catalog || null;
-    this.isRomHack = Boolean(catalog?.header?.isRomHack || catalog?.header?.isQuetzal);
+    this.isQuetzal = Boolean(catalog?.header?.isQuetzal);
+    this.isRomHack = Boolean(catalog?.header?.isRomHack || this.isQuetzal);
+    this._quetzalPartyLoc = null;
   }
 
   setInjectedPartnerPids(pids = []) {
@@ -131,6 +142,7 @@ export class Gen3MemoryMonitor {
     this._lastPoseCoords = null;
     this._lastAuditRouteId = null;
     this.appliedInitialSetDefault = false;
+    this._quetzalPartyLoc = null;
   }
 
   readU32(addr) {
@@ -228,19 +240,227 @@ export class Gen3MemoryMonitor {
     };
   }
 
-  readParty() {
-    const rawCount = this.readU8(this.offsets.partyCount);
-    if (rawCount === 0 || rawCount > 6) return [];
+  /**
+   * Decodifica a estrutura de Pokémon da equipe do Pokémon Quetzal (104 bytes, sem criptografia).
+   * Suporta todas as espécies Gen 1–9 (incluindo saves com Randomizer interno do Quetzal, ex.: Dreepy #885).
+   */
+  parseQuetzalPokemonStruct(bytes, slotAddress = 0) {
+    if (!bytes || bytes.length < QUETZAL_OFFSETS.partySlotSize) return null;
+    const view = new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength);
+
+    const rawPid = view.getUint32(0x00, true);
+    const otId = view.getUint32(0x04, true);
+    if (rawPid === 0 && otId === 0) return null;
+
+    const miscFlags = bytes[0x13];
+    const isBadEgg = (miscFlags & 0x01) !== 0;
+    const hasSpecies = (miscFlags & 0x02) !== 0;
+    if (isBadEgg || !hasSpecies) return null;
+
+    const speciesId = view.getUint16(0x28, true);
+    if (speciesId < 1 || speciesId > 2047) return null;
+
+    const level = bytes[0x58];
+    if (level < 1 || level > 100) return null;
+
+    const hp = view.getUint16(0x23, true);
+    const maxHp = view.getUint16(0x5a, true);
+    if (maxHp < 1 || maxHp > 999 || hp > maxHp) return null;
+
+    for (let off = 0x5c; off <= 0x64; off += 2) {
+      const stat = view.getUint16(off, true);
+      if (stat < 1 || stat > 999) return null;
+    }
+
+    // No Quetzal, o PID codifica apenas natureza/gênero/shiny (ex.: 225+nat), podendo repetir entre Pokémon.
+    // Combinamos PID + IVs (30 bits imutáveis em 0x50) + OT ID para identidade única que sobrevive a evoluções e apelidos.
+    const ivData = view.getUint32(0x50, true);
+    const pid =
+      rawPid < 0x10000
+        ? (((Math.imul(ivData ^ 0x85ebca6b, 0x9e3779b1) ^ Math.imul(rawPid + 1, 0xc2b2ae35) ^ otId) >>> 0) || 1)
+        : rawPid;
+
+    const heldItem = view.getUint16(0x2a, true);
+    const statusCondition = bytes[0x57];
+    const nickname = decodeGbaString(bytes.subarray(0x08, 0x12)).trim();
+
+    let speciesName = this.romCatalog
+      ? this.romCatalog.getSpeciesName(speciesId)
+      : getSpeciesName(speciesId);
+
+    // Se a ROM não expôs tabela de nomes até Gen 9, usa o próprio apelido padrão da espécie (ex.: "Dreepy")
+    if ((!speciesName || speciesName.startsWith('Pokémon #')) && nickname && /^[A-Za-z0-9\s.'♂♀-]+$/.test(nickname)) {
+      speciesName = nickname
+        .toLowerCase()
+        .replace(/(^|[\s\-.'])([a-z])/g, (_, sep, ch) => sep + ch.toUpperCase());
+    }
+
+    return {
+      pid,
+      rawPid,
+      otId,
+      slotAddress,
+      internalSpeciesId: speciesId,
+      heldItem,
+      speciesId,
+      speciesName: speciesName || `Pokémon #${speciesId}`,
+      nickname,
+      // Quetzal não guarda metLocation na estrutura compacta de 104 bytes; resolvido via rota atual no tick()
+      routeId: null,
+      level,
+      hp,
+      maxHp,
+      statusCondition,
+      isQuetzalStruct: true
+    };
+  }
+
+  _tryReadQuetzalPartyAt(partyCountAddr, partyBaseAddr) {
+    const rawCount = this.readU8(partyCountAddr);
+    if (rawCount < 1 || rawCount > 6) return null;
+    const slotSize = QUETZAL_OFFSETS.partySlotSize;
+    const rawBuf = this.bridge.readBytes(partyBaseAddr, rawCount * slotSize);
+    if (!rawBuf || rawBuf.length < rawCount * slotSize) return null;
 
     const party = [];
     for (let i = 0; i < rawCount; i++) {
-      const addr = this.offsets.partyBase + i * 100;
-      const raw = this.bridge.readBytes(addr, 100);
-      const mon = this.parsePokemonStruct(raw, addr);
-      if (mon) {
-        party.push(mon);
+      const slice = rawBuf.subarray(i * slotSize, (i + 1) * slotSize);
+      const mon = this.parseQuetzalPokemonStruct(slice, partyBaseAddr + i * slotSize);
+      if (!mon) return null;
+      party.push(mon);
+    }
+    return party;
+  }
+
+  /**
+   * Localiza gPlayerParty do Pokémon Quetzal na EWRAM.
+   * Testa o endereço padrão (0x020235B8) e faz varredura dinâmica na EWRAM (256 KB) caso a versão
+   * do Quetzal tenha deslocado os símbolos, filtrando pelo Trainer ID para nunca ler gEnemyParty.
+   */
+  readQuetzalParty() {
+    // 1) Cache já validado
+    if (this._quetzalPartyLoc) {
+      const cached = this._tryReadQuetzalPartyAt(
+        this._quetzalPartyLoc.partyCount,
+        this._quetzalPartyLoc.partyBase
+      );
+      if (cached && cached.length > 0) return cached;
+      // Se count === 0 (tela título/vazio), apenas retorna vazio mantendo o cache
+      if (this.readU8(this._quetzalPartyLoc.partyCount) === 0) return [];
+      this._quetzalPartyLoc = null;
+    }
+
+    // 2) Endereço padrão confirmado do Pokémon Quetzal (0x020235B5 / 0x020235B8)
+    for (const countAddr of [QUETZAL_OFFSETS.partyCount, QUETZAL_OFFSETS.partyBase - 4]) {
+      const direct = this._tryReadQuetzalPartyAt(countAddr, QUETZAL_OFFSETS.partyBase);
+      if (direct && direct.length > 0) {
+        this._quetzalPartyLoc = { partyCount: countAddr, partyBase: QUETZAL_OFFSETS.partyBase };
+        return direct;
       }
     }
+
+    // 3) Varredura dinâmica na EWRAM (256 KB) para versões diferentes do Quetzal
+    const ewram = this.bridge.readBytes(0x02000000, 0x40000);
+    if (!ewram || ewram.length < 0x40000) return [];
+
+    const trainerId = this.readPlayerTrainerId();
+    const slotSize = QUETZAL_OFFSETS.partySlotSize;
+    const maxOff = ewram.length - slotSize * 6;
+    let bestFallback = null;
+
+    for (let off = 4; off <= maxOff; off += 4) {
+      // Pré-filtro O(1): flags hasSpecies=1/isBadEgg=0, byte mail 0x59 === 0xFF e nível 1..100
+      if ((ewram[off + 0x13] & 0x03) !== 0x02) continue;
+      if (ewram[off + 0x59] !== 0xff) continue;
+      const lvl = ewram[off + 0x58];
+      if (lvl < 1 || lvl > 100) continue;
+
+      const slot0 = this.parseQuetzalPokemonStruct(ewram.subarray(off, off + slotSize), 0x02000000 + off);
+      if (!slot0 || !slot0.nickname) continue;
+
+      // Procura o byte de contagem (1..6) imediatamente antes do slot 0 (-3, -4, -2 ou -1)
+      let matchedCountOff = -1;
+      let matchedParty = null;
+      for (const delta of [-3, -4, -2, -1]) {
+        const cnt = ewram[off + delta];
+        if (cnt < 1 || cnt > 6) continue;
+        const party = [slot0];
+        let allValid = true;
+        for (let i = 1; i < cnt; i++) {
+          const sOff = off + i * slotSize;
+          const m = this.parseQuetzalPokemonStruct(ewram.subarray(sOff, sOff + slotSize), 0x02000000 + sOff);
+          if (!m) {
+            allValid = false;
+            break;
+          }
+          party.push(m);
+        }
+        if (!allValid) continue;
+        // Se count < 6, o próximo slot precisa estar vazio (PID+OT == 0)
+        if (cnt < 6) {
+          const nextOff = off + cnt * slotSize;
+          const nextPid =
+            (ewram[nextOff] | (ewram[nextOff + 1] << 8) | (ewram[nextOff + 2] << 16) | (ewram[nextOff + 3] << 24)) >>> 0;
+          if (nextPid !== 0) continue;
+        }
+        matchedCountOff = off + delta;
+        matchedParty = party;
+        break;
+      }
+
+      if (!matchedParty) continue;
+
+      // Match exato de Trainer ID garante que é gPlayerParty e nunca gEnemyParty
+      if (trainerId !== 0 && slot0.otId === trainerId) {
+        this._quetzalPartyLoc = {
+          partyCount: 0x02000000 + matchedCountOff,
+          partyBase: 0x02000000 + off
+        };
+        return matchedParty;
+      }
+      if (!bestFallback) {
+        bestFallback = {
+          loc: { partyCount: 0x02000000 + matchedCountOff, partyBase: 0x02000000 + off },
+          party: matchedParty
+        };
+      }
+    }
+
+    if (bestFallback) {
+      this._quetzalPartyLoc = bestFallback.loc;
+      return bestFallback.party;
+    }
+
+    return [];
+  }
+
+  readParty() {
+    if (this.isQuetzal) {
+      return this.readQuetzalParty();
+    }
+
+    const rawCount = this.readU8(this.offsets.partyCount);
+    const party = [];
+    if (rawCount >= 1 && rawCount <= 6) {
+      for (let i = 0; i < rawCount; i++) {
+        const addr = this.offsets.partyBase + i * 100;
+        const raw = this.bridge.readBytes(addr, 100);
+        const mon = this.parsePokemonStruct(raw, addr);
+        if (mon) {
+          party.push(mon);
+        }
+      }
+    }
+
+    // Fallback automático para forks baseados no Pokémon Quetzal mesmo com nome de arquivo customizado
+    if (party.length === 0 && this.isRomHack) {
+      const qParty = this.readQuetzalParty();
+      if (qParty.length > 0) {
+        this.isQuetzal = true;
+        return qParty;
+      }
+    }
+
     return party;
   }
 
@@ -249,6 +469,8 @@ export class Gen3MemoryMonitor {
    * Necessário para detectar capturas quando a equipe já está cheia (6 Pokémon).
    */
   readPcBoxes() {
+    if (this.isQuetzal) return [];
+
     const storagePtr = this.readU32(this.offsets.pokemonStoragePtr);
     if (storagePtr < 0x02000000 || storagePtr > 0x0203F000) return [];
 
@@ -371,6 +593,18 @@ export class Gen3MemoryMonitor {
   readBadgeCount() {
     const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
     if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return 0;
+
+    if (this.isQuetzal) {
+      const raw = this.bridge.readBytes(sb1Addr + QUETZAL_OFFSETS.badgeOffsetInSb1, 2);
+      if (!raw || raw.length < 2) return 0;
+      const bits = raw[0] | (raw[1] << 8);
+      const mask = (bits >>> 7) & 0xff;
+      let count = 0;
+      for (let i = 0; i < 8; i++) {
+        if ((mask & (1 << i)) !== 0) count++;
+      }
+      return count;
+    }
 
     const startFlag = this.offsets.badgeFlagStart;
     const baseByte = this.offsets.flagsOffset + (startFlag >> 3);
@@ -573,6 +807,7 @@ export class Gen3MemoryMonitor {
   }
 
   enforceFastText() {
+    if (this.isQuetzal) return false;
     const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
     if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800 || (sb2Addr & 3) !== 0) return false;
 
@@ -594,6 +829,7 @@ export class Gen3MemoryMonitor {
   }
 
   enforceSetMode(onViolation, { enforceContinuous = true } = {}) {
+    if (this.isQuetzal) return false;
     const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
     if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800 || (sb2Addr & 3) !== 0) return false;
 
@@ -853,6 +1089,9 @@ export class Gen3MemoryMonitor {
       const prev = this.knownPids.get(mon.pid);
 
       if (!prev) {
+        if (mon.routeId === null || mon.routeId === undefined) {
+          mon.routeId = currentRouteId !== null && currentRouteId !== undefined ? currentRouteId : 0;
+        }
         this.knownPids.set(mon.pid, {
           routeId: mon.routeId,
           hp: mon.hp,
@@ -866,6 +1105,9 @@ export class Gen3MemoryMonitor {
           callbacks.onNewCapture(mon);
         }
       } else {
+        if (mon.routeId === null || mon.routeId === undefined) {
+          mon.routeId = prev.routeId;
+        }
         prev.location = 'PARTY';
         if (mon.nickname !== prev.nickname && callbacks.onNicknameChanged) {
           callbacks.onNicknameChanged(mon);

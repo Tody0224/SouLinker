@@ -2211,6 +2211,9 @@ class SoulLinkApp {
           this.romCatalog.setStarterOverrides(info.randomizerResult.starterIds);
         }
         this.monitor.setRomCatalog(this.romCatalog);
+        this.bridge.isQuetzal = Boolean(this.romCatalog.header?.isQuetzal);
+        this.bridge.cachedEwramBase = null;
+        this.bridge.cachedIwramBase = null;
         const summary = this.romCatalog.getSummary();
         romTitle = summary.gameName || romTitle;
         this.bridge.preferredGameVersion = summary.gameVersion;
@@ -4010,6 +4013,7 @@ class SoulLinkApp {
 
     if (wasHost || wasGuest) {
       this.bridge.onInputOverride = null;
+      this.bridge.externalMemoryReader = null;
       this.bridge._activePressedButtons?.clear();
       this.touchGamepad?.releaseAll();
     }
@@ -4084,6 +4088,7 @@ class SoulLinkApp {
       });
 
       this.bridge.onInputOverride = (btn, state) => this.link4Host.handleLocalButton(btn, state);
+      this.bridge.externalMemoryReader = (addr, len) => this.link4Host.readMemoryBytes(addr, len);
       this.syncStoryCoopMode();
       this.updateCoopHudStatus();
       this.renderRightPanel();
@@ -4527,6 +4532,17 @@ class SoulLinkApp {
   renderRouteEncountersSection(route, record = null, me = null) {
     const data = this.getRouteEncounterData(route);
     const { methods, source } = data;
+    if (this.romCatalog?.header?.isQuetzal && source !== 'ROM') {
+      return `
+        <div class="rom-encounters-section">
+          <div class="encounters-header-row">
+            <span class="encounters-title">Pokémon Quetzal</span>
+            <span class="encounters-origin">RAM ao vivo</span>
+          </div>
+          <div class="encounters-spoiler-note">Compatível com Gen 1–9 e Randomizer interno do save: seus Pokémon são registrados automaticamente na rota assim que entram na equipe.</div>
+        </div>
+      `;
+    }
     const starters = Array.isArray(data.starters) ? data.starters : [];
     const hasFishing =
       methods.fishingOld.length > 0 || methods.fishingGood.length > 0 || methods.fishingSuper.length > 0;
