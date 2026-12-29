@@ -2220,6 +2220,31 @@ class SoulLinkApp {
       romTitle
     });
 
+    // Em salas Co-op GBA com Pokémon Quetzal, já arma a conexão ao carregar a ROM
+    // para que, assim que os dois carregarem o arquivo, o jogo já inicie linkado.
+    if (
+      isQuetzal &&
+      this.isRoomCoop() &&
+      !this.isNdsMode() &&
+      this.socket?.connected &&
+      this.bridge.isLinkCableSupported() &&
+      !this.bridge.linkCableActive
+    ) {
+      const lc = this.getRoomLinkCable();
+      const maxRoom = this.room?.formatMeta?.maxPlayers || 2;
+      const connectedCount = (this.room?.players || []).filter((p) => p.connected).length;
+      if (!lc?.active && (maxRoom <= 2 || connectedCount <= 2)) {
+        const partnerReady = Array.isArray(lc?.readyPlayerIds) && lc.readyPlayerIds.some((id) => id !== this.playerId);
+        this._sendLinkCableReady({ silent: true });
+        this.showToast(
+          partnerReady
+            ? 'Parceiro encontrado — iniciando já conectado no Cabo Link!'
+            : 'Quetzal carregado! Assim que seu parceiro carregar a mesma ROM, vocês já iniciam conectados.',
+          'info'
+        );
+      }
+    }
+
     this.syncStoryCoopMode();
     this.renderRouteMonitor();
     this.renderRightPanel();
@@ -3581,13 +3606,13 @@ class SoulLinkApp {
     this.renderRightPanel();
   }
 
-  _sendLinkCableReady() {
+  _sendLinkCableReady({ silent = false } = {}) {
     if (!this.romLoaded || !this.bridge.isReady()) {
-      this.showToast('Carregue sua ROM do Pokémon Quetzal primeiro.', 'warning');
+      if (!silent) this.showToast('Carregue sua ROM do Pokémon Quetzal primeiro.', 'warning');
       return;
     }
     if (!this.socket?.connected || !this.room) {
-      this.showToast('Entre em uma sala conectada para usar o Cabo Link.', 'warning');
+      if (!silent) this.showToast('Entre em uma sala conectada para usar o Cabo Link.', 'warning');
       return;
     }
 
@@ -3604,7 +3629,9 @@ class SoulLinkApp {
       payload.targetPartnerId = this._selectedLinkPartnerId;
     }
     this.socket.send(payload);
-    this.showToast('Pronto no Cabo Link! Aguardando seu parceiro conectar...', 'info');
+    if (!silent) {
+      this.showToast('Pronto no Cabo Link! Aguardando seu parceiro conectar...', 'info');
+    }
   }
 
   toggleLinkCableSession({ skipConfirm = false } = {}) {
