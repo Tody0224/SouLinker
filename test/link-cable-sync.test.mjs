@@ -7,22 +7,24 @@ import {
   LinkCableSyncController
 } from '../public/js/emulator/link-cable-sync.js';
 
-test('computeLinkPacingFps keeps 60fps in deadband and smoothly slows/speeds on drift', () => {
+test('computeLinkPacingFps keeps 60fps in wider deadband (±4) and smoothly slows/speeds on drift', () => {
   assert.equal(computeLinkPacingFps(100, 100), LINK_BASE_FPS);
-  assert.equal(computeLinkPacingFps(101, 100), LINK_BASE_FPS);
-  assert.equal(computeLinkPacingFps(99, 100), LINK_BASE_FPS);
+  assert.equal(computeLinkPacingFps(104, 100), LINK_BASE_FPS);
+  assert.equal(computeLinkPacingFps(96, 100), LINK_BASE_FPS);
 
-  // Local ahead -> slows down
-  assert.ok(computeLinkPacingFps(103, 100) < LINK_BASE_FPS);
-  assert.ok(computeLinkPacingFps(108, 100) < computeLinkPacingFps(103, 100));
-  assert.ok(computeLinkPacingFps(125, 100) < computeLinkPacingFps(108, 100));
-  assert.equal(computeLinkPacingFps(125, 100), 36);
+  // Local ahead -> slows down gently
+  assert.ok(computeLinkPacingFps(106, 100) < LINK_BASE_FPS);
+  assert.ok(computeLinkPacingFps(115, 100) < computeLinkPacingFps(106, 100));
+  assert.ok(computeLinkPacingFps(125, 100) < computeLinkPacingFps(115, 100));
+  assert.ok(computeLinkPacingFps(145, 100) < computeLinkPacingFps(125, 100));
+  assert.equal(computeLinkPacingFps(145, 100), 36);
 
-  // Local behind -> speeds up
-  assert.ok(computeLinkPacingFps(97, 100) > LINK_BASE_FPS);
-  assert.ok(computeLinkPacingFps(92, 100) > computeLinkPacingFps(97, 100));
-  assert.ok(computeLinkPacingFps(75, 100) > computeLinkPacingFps(92, 100));
-  assert.equal(computeLinkPacingFps(75, 100), 84);
+  // Local behind -> speeds up gently
+  assert.ok(computeLinkPacingFps(94, 100) > LINK_BASE_FPS);
+  assert.ok(computeLinkPacingFps(85, 100) > computeLinkPacingFps(94, 100));
+  assert.ok(computeLinkPacingFps(75, 100) > computeLinkPacingFps(85, 100));
+  assert.ok(computeLinkPacingFps(55, 100) > computeLinkPacingFps(75, 100));
+  assert.equal(computeLinkPacingFps(55, 100), 84);
 });
 
 test('LinkCableSyncController applies local & remote inputs on exact scheduled frames in deterministic order on both peers', () => {
@@ -107,10 +109,20 @@ test('LinkCableSyncController applies local & remote inputs on exact scheduled f
   assert.equal(p1Syncs[0].frame, LINK_FRAME_SYNC_INTERVAL);
   assert.equal(p1Syncs[0].slot, 1);
 
-  // Drift pacing: ctrl2 reports frame 5 while ctrl1 is at 15 -> ctrl1 slows down
-  const paced = ctrl1.handleRemoteFrameSync({ sessionId: 'lnk-abc', slot: 2, frame: 5 });
+  // Drift pacing: ctrl2 reports frame 30 while ctrl1 is at 45 -> ctrl1 slows down
+  const paced = ctrl1.handleRemoteFrameSync({ sessionId: 'lnk-abc', slot: 2, frame: 30 });
   assert.ok(paced < LINK_BASE_FPS);
   assert.equal(p1FpsLog[p1FpsLog.length - 1], paced);
+  const logLenAfterFirstChange = p1FpsLog.length;
+
+  // Immediate small jitter within cooldown does NOT thrash setTargetFps
+  const held = ctrl1.handleRemoteFrameSync({ sessionId: 'lnk-abc', slot: 2, frame: 37 });
+  assert.equal(held, paced);
+  assert.equal(p1FpsLog.length, logLenAfterFirstChange);
+
+  // Returning to deadband restores 60fps immediately
+  const restored = ctrl1.handleRemoteFrameSync({ sessionId: 'lnk-abc', slot: 2, frame: 44 });
+  assert.equal(restored, LINK_BASE_FPS);
 
   // Reset releases all held buttons for both local and remote slots and restores 60fps
   ctrl1.reset({ releaseHeld: true });
@@ -237,6 +249,103 @@ test('Gen3 species name parser detects 13-byte Quetzal stride instead of misread
   assert.equal(fallback.extractedFromRom, false);
   assert.equal(fallback.byNational[118], 'Goldeen');
   assert.equal(fallback.byNational[129], 'Magikarp');
+});
+
+test('MgbaBridge deduplicates setLinkTargetFps calls to prevent setCoreSettings micro-stutters', async () => {
+  const { MgbaBridge } = await import('../public/js/emulator/mgba-bridge.js');
+  const fakeCanvas = { focus: () => {}, addEventListener: () => {} };
+  const bridge = new MgbaBridge(fakeCanvas, {});
+  const calls = [];
+  bridge.linkCableActive = true;
+  bridge.module = {
+    setCoreSettings: (cfg) => calls.push(cfg.baseFpsTarget)
+  };
+  assert.equal(bridge.setLinkTargetFps(60), true);
+  assert.equal(bridge.setLinkTargetFps(60), true);
+  assert.equal(bridge.setLinkTargetFps(58), true);
+  assert.equal(bridge.setLinkTargetFps(58), true);
+  assert.deepEqual(calls, [60, 58]);
+});
+
+test('Dual-core Link Cable heap scan disambiguates P1 vs P2 cores by SaveBlock2 trainer identity', async () => {
+  const {
+    extractGen3SaveIdentity,
+    scanAllSaveBlockPairsInHeap,
+    pickLinkCoreRegion,
+    GEN3_EWRAM_LAYOUTS
+  } = await import('../public/js/emulator/mgba-bridge.js');
+
+  const emerald = GEN3_EWRAM_LAYOUTS.find((l) => l.version === 'emerald');
+  const makeSav = (tid, nameBytes, saveIndex = 1) => {
+    const sav = new Uint8Array(0x2000);
+    const dv = new DataView(sav.buffer);
+    sav.set(nameBytes, 0x00);
+    dv.setUint32(0x0a, tid, true);
+    dv.setUint16(0xff4, 0, true);
+    dv.setUint32(0xff8, 0x08012025, true);
+    dv.setUint32(0xffc, saveIndex, true);
+    return sav;
+  };
+
+  const p1Name = [0xca, 0xcf, 0xcd, 0xff, 0xff, 0xff, 0xff, 0xff];
+  const p2Name = [0xc0, 0xc1, 0xc2, 0xff, 0xff, 0xff, 0xff, 0xff];
+  const id1 = extractGen3SaveIdentity(makeSav(0x11223344, p1Name, 5));
+  const id2 = extractGen3SaveIdentity(makeSav(0x55667788, p2Name, 7));
+  assert.equal(id1.trainerId, 0x11223344);
+  assert.equal(id2.trainerId, 0x55667788);
+
+  const heap = new Uint8Array(0xd0000);
+  const dv = new DataView(heap.buffer);
+  const setupCore = (ewramBase, iwramBase, tid, nameBytes, mapGroup, mapNum) => {
+    const sb1 = 0x02025a00;
+    const sb2 = 0x02024000;
+    const storage = 0x02029000;
+    dv.setUint32(iwramBase + emerald.sb1PtrOff, sb1, true);
+    dv.setUint32(iwramBase + emerald.sb2PtrOff, sb2, true);
+    dv.setUint32(iwramBase + emerald.storagePtrOff, storage, true);
+
+    const sb1Local = ewramBase + (sb1 & 0x03ffff);
+    dv.setUint16(sb1Local + 0x00, 10, true);
+    dv.setUint16(sb1Local + 0x02, 12, true);
+    heap[sb1Local + 0x04] = mapGroup;
+    heap[sb1Local + 0x05] = mapNum;
+
+    const sb2Local = ewramBase + (sb2 & 0x03ffff);
+    heap.set(nameBytes, sb2Local);
+    dv.setUint32(sb2Local + 0x0a, tid, true);
+    heap[sb2Local + 0x14] = 0x02;
+  };
+
+  setupCore(0x10000, 0x50000, 0x11223344, p1Name, 0, 9);
+  setupCore(0x70000, 0xb0000, 0x55667788, p2Name, 0, 1);
+
+  const pairs = scanAllSaveBlockPairsInHeap(heap, 'emerald', null, { deep: false });
+  assert.equal(pairs.length, 2);
+
+  const pickedP1 = pickLinkCoreRegion(pairs, id1, id2, 1);
+  const pickedP2 = pickLinkCoreRegion(pairs, id2, id1, 2);
+  assert.equal(pickedP1.ewramBase, 0x10000);
+  assert.equal(pickedP2.ewramBase, 0x70000);
+});
+
+test('Gen3MemoryMonitor.tick skips RAM option mutations while linkCableActive is true', async () => {
+  const { Gen3MemoryMonitor } = await import('../public/js/emulator/gen3-memory.js');
+  let writes = 0;
+  const fakeBridge = {
+    isReady: () => true,
+    linkCableActive: true,
+    readBytes: () => null,
+    writeBytes: () => { writes++; }
+  };
+  const monitor = new Gen3MemoryMonitor(fakeBridge, 'emerald');
+  monitor.enforceFastText = () => { writes++; };
+  monitor.enforceSetMode = () => { writes++; };
+  monitor.tick({ forceSetMode: true });
+  assert.equal(writes, 0);
+
+  fakeBridge.linkCableActive = false;
+  monitor.tick({ forceSetMode: true });
+  assert.equal(writes, 2);
 });
 
 

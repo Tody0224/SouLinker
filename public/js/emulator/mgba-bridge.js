@@ -443,6 +443,213 @@ export function scanSaveBlockPairInHeap(heap, preferredVersion = null, romBytes 
   return null;
 }
 
+const GEN3_SAVE_SIGNATURE = 0x08012025;
+
+/**
+ * Extrai a identidade do treinador (trainerId + nome bruto de 8 bytes) do SaveBlock2
+ * em um arquivo .sav padrão da 3ª Geração (Emerald / FireRed / Quetzal).
+ */
+export function extractGen3SaveIdentity(saveBytes) {
+  if (!(saveBytes instanceof Uint8Array) || saveBytes.length < 0x1000) return null;
+  const maxOffset = saveBytes.length - 0x1000;
+  let best = null;
+  let bestIndex = -1;
+
+  for (let off = 0; off <= maxOffset; off += 0x1000) {
+    const signature = readU32LE(saveBytes, off + 0xff8);
+    if (signature !== GEN3_SAVE_SIGNATURE) continue;
+    const sectorId = saveBytes[off + 0xff4] | (saveBytes[off + 0xff5] << 8);
+    if (sectorId !== 0) continue;
+    const saveIndex = readU32LE(saveBytes, off + 0xffc);
+    if (!best || saveIndex >= bestIndex) {
+      const trainerId = readU32LE(saveBytes, off + 0x0a);
+      const nameBytes = Array.from(saveBytes.subarray(off, off + 8));
+      best = { trainerId, nameBytes, saveIndex };
+      bestIndex = saveIndex;
+    }
+  }
+
+  return best ? { trainerId: best.trainerId, nameBytes: best.nameBytes } : null;
+}
+
+function sameNameBytes(a, b) {
+  if (!Array.isArray(a) || !Array.isArray(b) || a.length < 8 || b.length < 8) return false;
+  for (let i = 0; i < 8; i++) {
+    if (a[i] !== b[i]) return false;
+    if (a[i] === 0xff) return true;
+  }
+  return true;
+}
+
+/**
+ * Coleta TODOS os pares válidos (ewramBase, iwramBase) presentes no heap WASM.
+ * Essencial no modo Cabo Link (2 núcleos GBA simultâneos no mesmo heap) para impedir
+ * que o Jogador 2 leia coordenadas/equipe/localização do núcleo do Jogador 1.
+ */
+export function scanAllSaveBlockPairsInHeap(heap, preferredVersion = null, romBytes = null, { deep = false } = {}) {
+  if (!heap || heap.length < 0x48000 || (heap.byteOffset & 3) !== 0) return [];
+
+  const layouts = preferredVersion
+    ? [
+        ...GEN3_EWRAM_LAYOUTS.filter((l) => l.version === preferredVersion),
+        ...GEN3_EWRAM_LAYOUTS.filter((l) => l.version !== preferredVersion)
+      ]
+    : GEN3_EWRAM_LAYOUTS;
+
+  const u32 = new Uint32Array(heap.buffer, heap.byteOffset, heap.byteLength >>> 2);
+  const maxIwramBase = heap.length - 0x8000;
+  const maxEwramBase = heap.length - 0x40000;
+  const byEwram = new Map();
+  const claimedEwram = new Set();
+
+  const resolveEwramForIwram = (iwramBase, sb1, sb2, storage, layout) => {
+    const limit = u32.length - 2;
+    for (let i = 1; i < limit; i++) {
+      if (u32[i] !== iwramBase) continue;
+      const wramCand = u32[i - 1];
+      if (wramCand > 0 && wramCand <= maxEwramBase && wramCand !== iwramBase && (wramCand & 3) === 0) {
+        const romCand = u32[i + 1];
+        const exactRomMatch = romHeaderMatchesAt(heap, romCand, romBytes);
+        if (isValidGen3SaveBlockDataAt(heap, wramCand, sb1, sb2, storage)) {
+          if (exactRomMatch || hasLiveSaveBlockSignal(heap, wramCand, sb2, layout)) {
+            return wramCand;
+          }
+        }
+      }
+    }
+
+    for (const adj of [iwramBase - 0x40000, iwramBase + 0x8000]) {
+      if (
+        adj >= 0 &&
+        adj <= maxEwramBase &&
+        !claimedEwram.has(adj) &&
+        isValidGen3SaveBlockDataAt(heap, adj, sb1, sb2, storage) &&
+        hasLiveSaveBlockSignal(heap, adj, sb2, layout)
+      ) {
+        return adj;
+      }
+    }
+
+    for (const stride of [65536, 4096]) {
+      for (let eBase = 0; eBase <= maxEwramBase; eBase += stride) {
+        if (stride === 4096 && (eBase & 0xffff) === 0) continue;
+        if (eBase === iwramBase || claimedEwram.has(eBase)) continue;
+        if (
+          isValidGen3SaveBlockDataAt(heap, eBase, sb1, sb2, storage) &&
+          hasLiveSaveBlockSignal(heap, eBase, sb2, layout) &&
+          !romHeaderMatchesAt(heap, eBase, romBytes)
+        ) {
+          return eBase;
+        }
+      }
+    }
+    return null;
+  };
+
+  const recordCandidate = (iwramBase, ewramBase, sb2, layout) => {
+    const sb2Local = ewramBase + (sb2 & 0x03ffff);
+    const trainerId = readU32LE(heap, sb2Local + 0x0a);
+    const nameBytes = Array.from(heap.subarray(sb2Local, sb2Local + 8));
+    const count = heap[ewramBase + layout.countOff];
+    const hasParty = count >= 1 && count <= 6 && isValidGen3PokemonAt(heap, ewramBase + layout.partyOff);
+    const partyOtId = hasParty ? readU32LE(heap, ewramBase + layout.partyOff + 0x04) : 0;
+    const score = (hasParty ? 4 : 0) + (hasParty && trainerId !== 0 && partyOtId === trainerId ? 4 : 0) + (trainerId !== 0 ? 1 : 0);
+
+    const existing = byEwram.get(ewramBase);
+    if (!existing || score > existing.score) {
+      byEwram.set(ewramBase, {
+        ewramBase,
+        iwramBase,
+        layout,
+        trainerId,
+        nameBytes,
+        hasParty,
+        score
+      });
+      claimedEwram.add(ewramBase);
+    }
+  };
+
+  // Fase 1: páginas alinhadas 64KB / 4KB
+  for (const stride of [65536, 4096]) {
+    for (const layout of layouts) {
+      const ptrWordOff = layout.sb1PtrOff >>> 2;
+      for (let base = 0; base <= maxIwramBase; base += stride) {
+        if (stride === 4096 && (base & 0xffff) === 0) continue;
+        const idx = (base >>> 2) + ptrWordOff;
+        const sb1 = u32[idx];
+        if (sb1 < 0x02000000 || sb1 > 0x0203f800 || (sb1 & 3) !== 0) continue;
+        const sb2 = u32[idx + 1];
+        const storage = u32[idx + 2];
+        if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) continue;
+
+        const ewramBase = resolveEwramForIwram(base, sb1, sb2, storage, layout);
+        if (ewramBase !== null) {
+          recordCandidate(base, ewramBase, sb2, layout);
+        }
+      }
+    }
+  }
+
+  // Fase 2 (deep): busca completa se ainda não achou os 2 núcleos
+  if (deep && byEwram.size < 2) {
+    const wordLimit = u32.length - 3;
+    for (let idx = 0; idx < wordLimit; idx++) {
+      const sb1 = u32[idx];
+      if (sb1 < 0x02020000 || sb1 > 0x0203e800 || (sb1 & 3) !== 0) continue;
+      const sb2 = u32[idx + 1];
+      if (sb2 < 0x02000000 || sb2 > 0x0203f800 || (sb2 & 3) !== 0 || sb2 === sb1) continue;
+      const storage = u32[idx + 2];
+      if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) continue;
+
+      const bytePos = idx * 4;
+      for (const layout of layouts) {
+        const candIwram = bytePos - layout.sb1PtrOff;
+        if (candIwram < 0 || candIwram > maxIwramBase || (candIwram & 3) !== 0) continue;
+        const ewramBase = resolveEwramForIwram(candIwram, sb1, sb2, storage, layout);
+        if (ewramBase !== null) {
+          recordCandidate(candIwram, ewramBase, sb2, layout);
+        }
+      }
+    }
+  }
+
+  return Array.from(byEwram.values()).sort((a, b) => a.ewramBase - b.ewramBase);
+}
+
+/**
+ * Seleciona qual núcleo (EWRAM/IWRAM) pertence ao jogador local em modo Cabo Link.
+ */
+export function pickLinkCoreRegion(candidates, localIdentity = null, remoteIdentity = null, localSlot = 1) {
+  if (!Array.isArray(candidates) || candidates.length === 0) return null;
+  if (candidates.length === 1) return candidates[0];
+
+  const sorted = [...candidates].sort((a, b) => a.ewramBase - b.ewramBase);
+
+  if (localIdentity && localIdentity.trainerId) {
+    const exactTidAndName = sorted.find(
+      (c) => c.trainerId === localIdentity.trainerId && sameNameBytes(c.nameBytes, localIdentity.nameBytes)
+    );
+    if (exactTidAndName) return exactTidAndName;
+
+    const exactTid = sorted.filter((c) => c.trainerId === localIdentity.trainerId);
+    if (exactTid.length === 1) return exactTid[0];
+    if (exactTid.length > 1) return exactTid[localSlot === 2 ? Math.min(1, exactTid.length - 1) : 0];
+  }
+
+  if (remoteIdentity && remoteIdentity.trainerId && remoteIdentity.trainerId !== localIdentity?.trainerId) {
+    const withoutRemote = sorted.filter(
+      (c) => !(c.trainerId === remoteIdentity.trainerId && (!remoteIdentity.nameBytes || sameNameBytes(c.nameBytes, remoteIdentity.nameBytes)))
+    );
+    if (withoutRemote.length === 1) return withoutRemote[0];
+    if (withoutRemote.length > 1) {
+      return withoutRemote[localSlot === 2 ? Math.min(1, withoutRemote.length - 1) : 0];
+    }
+  }
+
+  return sorted[localSlot === 2 ? Math.min(1, sorted.length - 1) : 0];
+}
+
 export class MgbaBridge {
   constructor(canvasElement, options = {}) {
     this.canvas = canvasElement;
@@ -459,6 +666,11 @@ export class MgbaBridge {
     this.linkCableActive = false;
     this.linkLocalSlot = 1;
     this.linkActivePlayer = 1;
+    this._lastLinkTargetFps = null;
+    this._linkLocalIdentity = null;
+    this._linkRemoteIdentity = null;
+    this._lastPersistSaveAt = 0;
+    this._persistSaveTimer = null;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.detectedLayout = null;
@@ -1094,8 +1306,23 @@ export class MgbaBridge {
     return null;
   }
 
-  persistLinkSlotSave() {
+  persistLinkSlotSave({ force = false } = {}) {
     if (this.mode !== 'WASM' || !this.module || !this.module.FS) return false;
+    const now = Date.now();
+    if (!force && now - this._lastPersistSaveAt < 1200) {
+      if (!this._persistSaveTimer) {
+        this._persistSaveTimer = setTimeout(() => {
+          this._persistSaveTimer = null;
+          this.persistLinkSlotSave({ force: true });
+        }, 1200);
+      }
+      return false;
+    }
+    if (this._persistSaveTimer) {
+      clearTimeout(this._persistSaveTimer);
+      this._persistSaveTimer = null;
+    }
+    this._lastPersistSaveAt = now;
     const slot = this.linkLocalSlot === 2 ? 2 : 1;
     const slotSavePath = `/data/saves/link_p${slot}.sav`;
     try {
@@ -1145,7 +1372,14 @@ export class MgbaBridge {
       return false;
     }
     const clamped = Math.max(30, Math.min(90, Math.round(Number(fps) || 60)));
-    return this._mergeCoreSettings({ baseFpsTarget: clamped });
+    if (this._lastLinkTargetFps === clamped) {
+      return true;
+    }
+    const ok = this._mergeCoreSettings({ baseFpsTarget: clamped });
+    if (ok) {
+      this._lastLinkTargetFps = clamped;
+    }
+    return ok;
   }
 
   startLinkCableSession({
@@ -1216,6 +1450,12 @@ export class MgbaBridge {
       }
 
       this._mergeCoreSettings({ baseFpsTarget: 60 });
+      this._lastLinkTargetFps = 60;
+
+      const p1Id = extractGen3SaveIdentity(p1SaveBytes instanceof Uint8Array ? p1SaveBytes : null);
+      const p2Id = extractGen3SaveIdentity(p2SaveBytes instanceof Uint8Array ? p2SaveBytes : null);
+      this._linkLocalIdentity = slot === 1 ? p1Id : p2Id;
+      this._linkRemoteIdentity = slot === 1 ? p2Id : p1Id;
 
       const started = this.module.linkLocalStartSession({
         player1: { romPath: p1RomPath, savePath: p1SavePath },
@@ -1223,6 +1463,9 @@ export class MgbaBridge {
       });
 
       if (!started) {
+        this._lastLinkTargetFps = null;
+        this._linkLocalIdentity = null;
+        this._linkRemoteIdentity = null;
         return { started: false, reason: 'ENGINE_REJECTED' };
       }
 
@@ -1237,7 +1480,7 @@ export class MgbaBridge {
         this.module.addCoreCallbacks?.({
           videoFrameEndedCallback: typeof onVideoFrameEnded === 'function' ? onVideoFrameEnded : null,
           saveDataUpdatedCallback: () => {
-            this.persistLinkSlotSave();
+            this.persistLinkSlotSave({ force: false });
             if (typeof onSaveDataUpdated === 'function') onSaveDataUpdated();
           }
         });
@@ -1273,8 +1516,12 @@ export class MgbaBridge {
   }
 
   stopLinkCableSession({ reloadSinglePlayer = true } = {}) {
+    if (this._persistSaveTimer) {
+      clearTimeout(this._persistSaveTimer);
+      this._persistSaveTimer = null;
+    }
     if (this.linkCableActive) {
-      this.persistLinkSlotSave();
+      this.persistLinkSlotSave({ force: true });
     }
     try {
       this.module?.addCoreCallbacks?.({
@@ -1293,6 +1540,9 @@ export class MgbaBridge {
     this.linkCableActive = false;
     this.linkLocalSlot = 1;
     this.linkActivePlayer = 1;
+    this._lastLinkTargetFps = null;
+    this._linkLocalIdentity = null;
+    this._linkRemoteIdentity = null;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.detectedLayout = null;
@@ -1507,12 +1757,8 @@ export class MgbaBridge {
     const { countOff, partyOff, sb1PtrOff, sb2PtrOff, storagePtrOff } = this.detectedLayout;
     if (this.cachedEwramBase + 0x40000 > heap.length) return false;
 
-    const count = heap[this.cachedEwramBase + countOff];
-    if (count >= 1 && count <= 6 && isValidGen3PokemonAt(heap, this.cachedEwramBase + partyOff)) {
-      return true;
-    }
-
-    if (this.cachedIwramBase !== null && this.cachedIwramBase + 0x8000 <= heap.length) {
+    const hasValidIwram = this.cachedIwramBase !== null && this.cachedIwramBase + 0x8000 <= heap.length;
+    if (hasValidIwram) {
       const sb1 = readU32LE(heap, this.cachedIwramBase + sb1PtrOff);
       const sb2 = readU32LE(heap, this.cachedIwramBase + sb2PtrOff);
       const storage = readU32LE(heap, this.cachedIwramBase + storagePtrOff);
@@ -1520,8 +1766,37 @@ export class MgbaBridge {
         isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
         isValidGen3SaveBlockDataAt(heap, this.cachedEwramBase, sb1, sb2, storage)
       ) {
+        // No Cabo Link, garante que o cache não apontou acidentalmente para o núcleo do parceiro
+        if (
+          this.linkCableActive &&
+          this._linkLocalIdentity?.trainerId &&
+          this._linkRemoteIdentity?.trainerId &&
+          this._linkLocalIdentity.trainerId !== this._linkRemoteIdentity.trainerId
+        ) {
+          const sb2Local = this.cachedEwramBase + (sb2 & 0x03ffff);
+          const tid = readU32LE(heap, sb2Local + 0x0a);
+          if (tid === this._linkRemoteIdentity.trainerId) {
+            return false;
+          }
+        }
         return true;
       }
+    }
+
+    const count = heap[this.cachedEwramBase + countOff];
+    if (count >= 1 && count <= 6 && isValidGen3PokemonAt(heap, this.cachedEwramBase + partyOff)) {
+      if (
+        this.linkCableActive &&
+        this._linkLocalIdentity?.trainerId &&
+        this._linkRemoteIdentity?.trainerId &&
+        this._linkLocalIdentity.trainerId !== this._linkRemoteIdentity.trainerId
+      ) {
+        const partyOtId = readU32LE(heap, this.cachedEwramBase + partyOff + 0x04);
+        if (partyOtId === this._linkRemoteIdentity.trainerId) {
+          return false;
+        }
+      }
+      return true;
     }
 
     return false;
@@ -1632,6 +1907,30 @@ export class MgbaBridge {
       this.cachedIwramBase = null;
       this.detectedLayout = null;
 
+      // No Cabo Link existem 2 núcleos GBA no mesmo heap: identifica exatamente o núcleo do slot local
+      if (this.linkCableActive) {
+        let pairs = scanAllSaveBlockPairsInHeap(heap, this.preferredGameVersion, this._lastRomBytes, {
+          deep: false
+        });
+        if (pairs.length < 2) {
+          pairs = scanAllSaveBlockPairsInHeap(heap, this.preferredGameVersion, this._lastRomBytes, {
+            deep: true
+          });
+        }
+        const picked = pickLinkCoreRegion(
+          pairs,
+          this._linkLocalIdentity,
+          this._linkRemoteIdentity,
+          this.linkLocalSlot
+        );
+        if (picked) {
+          this.cachedEwramBase = picked.ewramBase;
+          this.cachedIwramBase = picked.iwramBase;
+          this.detectedLayout = picked.layout;
+          return;
+        }
+      }
+
       // 1) Varredura rápida alinhada 64KB/4KB por equipe (1..6 Pokémon)
       let found = scanEwramInHeap(heap, this.preferredGameVersion, { deep: false });
       if (found) {
@@ -1721,6 +2020,10 @@ export class MgbaBridge {
   }
 
   releaseSession() {
+    if (this._persistSaveTimer) {
+      clearTimeout(this._persistSaveTimer);
+      this._persistSaveTimer = null;
+    }
     if (this.linkCableActive && this.isLinkCableSupported()) {
       try {
         this.module.linkLocalStopSession();
@@ -1728,6 +2031,9 @@ export class MgbaBridge {
     }
     this.linkCableActive = false;
     this.linkActivePlayer = 1;
+    this._lastLinkTargetFps = null;
+    this._linkLocalIdentity = null;
+    this._linkRemoteIdentity = null;
     this.stopMainLoopSafely();
     this.mode = 'IDLE';
     this.module = null;

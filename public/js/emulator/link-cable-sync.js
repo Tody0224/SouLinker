@@ -6,7 +6,8 @@
 
 export const LINK_BASE_FPS = 60;
 export const DEFAULT_LINK_INPUT_DELAY_FRAMES = 3;
-export const LINK_FRAME_SYNC_INTERVAL = 15;
+export const LINK_FRAME_SYNC_INTERVAL = 45;
+export const MIN_FPS_CHANGE_COOLDOWN_FRAMES = 45;
 
 export const ALLOWED_LINK_BUTTONS = new Set([
   'Up',
@@ -32,14 +33,14 @@ export function computeLinkPacingFps(localFrame, remoteFrame) {
     return LINK_BASE_FPS;
   }
   const diff = localFrame - remoteFrame;
-  if (Math.abs(diff) <= 1) return LINK_BASE_FPS;
-  if (diff > 20) return 36;
-  if (diff > 10) return 48;
-  if (diff > 4) return 54;
-  if (diff > 1) return 58;
-  if (diff < -20) return 84;
-  if (diff < -10) return 72;
-  if (diff < -4) return 66;
+  if (Math.abs(diff) <= 4) return LINK_BASE_FPS;
+  if (diff > 40) return 36;
+  if (diff > 20) return 48;
+  if (diff > 10) return 54;
+  if (diff > 4) return 58;
+  if (diff < -40) return 84;
+  if (diff < -20) return 72;
+  if (diff < -10) return 66;
   return 62;
 }
 
@@ -66,6 +67,7 @@ export class LinkCableSyncController {
     this.frame = 0;
     this.lastRemoteFrame = null;
     this.currentTargetFps = LINK_BASE_FPS;
+    this._lastFpsChangeFrame = -Infinity;
     this._seq = 0;
     this._pendingEvents = [];
     this._localHeld = new Set();
@@ -80,6 +82,7 @@ export class LinkCableSyncController {
     this.sessionId = String(sessionId || '');
     this.active = true;
     this.currentTargetFps = LINK_BASE_FPS;
+    this._lastFpsChangeFrame = -Infinity;
     this.setTargetFps(LINK_BASE_FPS);
   }
 
@@ -176,12 +179,19 @@ export class LinkCableSyncController {
     if (!Number.isFinite(remoteFrame) || remoteFrame < 0) return this.currentTargetFps;
 
     this.lastRemoteFrame = remoteFrame;
+    const diff = this.frame - remoteFrame;
     const nextFps = computeLinkPacingFps(this.frame, remoteFrame);
     if (nextFps !== this.currentTargetFps) {
-      this.currentTargetFps = nextFps;
-      this.setTargetFps(nextFps);
+      const returningToBase = nextFps === LINK_BASE_FPS;
+      const largeDrift = Math.abs(diff) > 20;
+      const cooledDown = this.frame - this._lastFpsChangeFrame >= MIN_FPS_CHANGE_COOLDOWN_FRAMES;
+      if (returningToBase || largeDrift || cooledDown) {
+        this.currentTargetFps = nextFps;
+        this._lastFpsChangeFrame = this.frame;
+        this.setTargetFps(nextFps);
+      }
     }
-    return nextFps;
+    return this.currentTargetFps;
   }
 
   _applyAndTrack(slot, button, state) {
@@ -232,6 +242,7 @@ export class LinkCableSyncController {
     this.rawCallbackCount = 0;
     this.frame = 0;
     this.lastRemoteFrame = null;
+    this._lastFpsChangeFrame = -Infinity;
     this._pendingEvents = [];
     if (this.currentTargetFps !== LINK_BASE_FPS) {
       this.currentTargetFps = LINK_BASE_FPS;

@@ -786,10 +786,12 @@ export class Gen3MemoryMonitor {
   tick(activeRules = {}, callbacks = {}) {
     if (!this.bridge.isReady()) return null;
 
-    this.enforceFastText();
-    this.enforceSetMode(callbacks?.onViolation, {
-      enforceContinuous: activeRules?.forceSetMode !== false
-    });
+    if (!this.bridge?.linkCableActive) {
+      this.enforceFastText();
+      this.enforceSetMode(callbacks?.onViolation, {
+        enforceContinuous: activeRules?.forceSetMode !== false
+      });
+    }
 
     const battleFlags = this.readU32(this.offsets.battleTypeFlags);
     const inBattle = this.isInActiveBattle(battleFlags);

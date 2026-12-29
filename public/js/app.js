@@ -2283,7 +2283,8 @@ class SoulLinkApp {
 
   pollCoopPose() {
     if (this.isNdsMode() || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
-    if (!this._coopBattleActiveAsPartner) {
+    const isLinkActive = Boolean(this.bridge.linkCableActive);
+    if (!this._coopBattleActiveAsPartner && !isLinkActive) {
       // Aplica Text Speed = FAST e Battle Style = SET já nos primeiros frames do Novo Jogo/Intro
       if (this.bridge.cachedIwramBase !== null || !this.monitor.appliedInitialSetDefault) {
         this.monitor.enforceFastText();
@@ -2296,12 +2297,20 @@ class SoulLinkApp {
 
     const hasOtherPlayers = (this.room.players?.length || 0) > 1;
     const now = Date.now();
+    // No Cabo Link (2 cores no mesmo heap), reduz leitura de pose para 4Hz para evitar micro-travadinhas
+    if (isLinkActive && now - (this.lastLinkPosePollAt || 0) < 250) return;
+    if (isLinkActive) this.lastLinkPosePollAt = now;
     // Quando jogando sozinho na sala, reduz leitura de posição para 2Hz (economia total de CPU)
     if (!hasOtherPlayers && now - this.lastSoloPosePollAt < 500) return;
     this.lastSoloPosePollAt = now;
 
     const pose = this.monitor.readPlayerPose();
     if (!pose) return;
+
+    const prevRouteId = this.currentRouteId;
+    const prevMapGroup = this.localPose?.mapGroup;
+    const prevMapNum = this.localPose?.mapNum;
+    const prevInBattle = this.localPose?.inBattle;
 
     this.localPose = pose;
     if (this.shouldAllowCoopOverlay()) {
@@ -2313,9 +2322,19 @@ class SoulLinkApp {
       this.renderRouteMonitor();
     }
 
+    if (
+      this.activeRightTab === 'teams' &&
+      (prevRouteId !== this.currentRouteId ||
+        prevMapGroup !== pose.mapGroup ||
+        prevMapNum !== pose.mapNum ||
+        prevInBattle !== pose.inBattle)
+    ) {
+      this.renderRightPanel();
+    }
+
     if (hasOtherPlayers) {
       const badges = this.cachedBadges || 0;
-      const sig = `${pose.mapGroup}:${pose.mapNum}:${pose.x}:${pose.y}:${pose.facing}:${pose.moving ? 1 : 0}:${pose.inBattle ? 1 : 0}:${pose.gender}:${badges}`;
+      const sig = `${pose.routeId ?? ''}:${pose.mapGroup}:${pose.mapNum}:${pose.x}:${pose.y}:${pose.facing}:${pose.moving ? 1 : 0}:${pose.inBattle ? 1 : 0}:${pose.gender}:${badges}`;
       if (sig !== this.lastPoseSignature || now - this.lastPoseSentAt > 2500) {
         this.lastPoseSignature = sig;
         this.lastPoseSentAt = now;
@@ -2340,7 +2359,8 @@ class SoulLinkApp {
       prev.pose.routeId !== msg.pose.routeId ||
       prev.pose.mapGroup !== msg.pose.mapGroup ||
       prev.pose.mapNum !== msg.pose.mapNum ||
-      prev.pose.inBattle !== msg.pose.inBattle;
+      prev.pose.inBattle !== msg.pose.inBattle ||
+      prev.badges !== (msg.badges ?? 0);
 
     this.partnerStates.set(msg.playerId, {
       id: msg.playerId,
@@ -3231,7 +3251,7 @@ class SoulLinkApp {
   pollRam() {
     if (document.hidden) return;
     if (!this.room) {
-      if (!this.isNdsMode() && this.romLoaded && this.bridge.isReady()) {
+      if (!this.isNdsMode() && this.romLoaded && this.bridge.isReady() && !this.bridge.linkCableActive) {
         this.monitor.enforceFastText();
         this.monitor.enforceSetMode(null, { enforceContinuous: true });
       }
@@ -3315,6 +3335,15 @@ class SoulLinkApp {
 
     if (!this.romLoaded || !this.bridge.isReady()) return;
     if (this.isGbaDualStoryCoop() && this._coopBattleActiveAsPartner) return;
+    if (
+      this.bridge.linkCableActive &&
+      this.bridge.cachedEwramBase !== null &&
+      this.bridge.cachedIwramBase !== null
+    ) {
+      const nowRam = Date.now();
+      if (nowRam - (this.lastLinkRamPollAt || 0) < 1500) return;
+      this.lastLinkRamPollAt = nowRam;
+    }
     if (this.bridge.detectedLayout?.version && this.bridge.detectedLayout.version !== this.monitor.gameVersion) {
       this.monitor.setGameVersion(this.bridge.detectedLayout.version);
       this.coopOverlay.setGameVersion(this.bridge.detectedLayout.version);
@@ -3732,10 +3761,17 @@ class SoulLinkApp {
       this.linkSync.start(sessionId, { localSlot: slot, inputDelayFrames });
       this.bridge.onInputOverride = (btn, state) => this.linkSync.handleLocalInput(btn, state);
       this.monitor.resetTracking();
+      this.monitor._lastPoseCoords = null;
+      this.localPose = null;
+      this.currentRouteId = null;
+      this.lastPoseSignature = '';
+      this.lastPoseSentAt = 0;
+      this.lastLinkPosePollAt = 0;
+      this.lastLinkRamPollAt = 0;
       this.updateCoopHudStatus();
       this.renderRightPanel();
       this.showToast(
-        `Cabo Link conectado! Você é o Jogador ${slot}. No jogo, abra Start → Multiplayer.`,
+        `Cabo Link conectado! Você é o Jogador ${slot}. No jogo, abra Start → Co-op.`,
         'info'
       );
     }, delayMs);
@@ -4623,7 +4659,7 @@ class SoulLinkApp {
                 data-link-cable-toggle="1"
                 ${btnDisabled ? 'disabled' : ''}
               >${escapeHtml(btnLabel)}</button>
-              <p class="story-coop-hint">Cada jogador joga na sua tela com sua própria ROM. Salve no jogo (<strong>Start → Save</strong>) antes de conectar; depois abra <strong>Start → Multiplayer</strong>.</p>
+              <p class="story-coop-hint">Cada jogador joga na sua tela com sua própria ROM. Salve no jogo (<strong>Start → Save</strong>) antes de conectar; depois abra <strong>Start → Co-op</strong>.</p>
               ${capacityNoteHtml}
             </section>
           `;
