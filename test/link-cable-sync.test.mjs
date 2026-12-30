@@ -7,6 +7,10 @@ import {
   MAX_LINK_LEAD_FRAMES,
   LINK_CATCHUP_RESUME_FRAMES,
   computeLinkPacingFps,
+  detectLinkPositionMismatch,
+  encodeButtonMask,
+  decodeButtonMask,
+  LINK_BUTTON_BITS,
   LinkCableSyncController
 } from '../public/js/emulator/link-cable-sync.js';
 
@@ -567,6 +571,185 @@ test('MgbaBridge.pause({ releaseButtons: false }) preserves held buttons for cat
   assert.equal(bridge._activePressedButtons.size, 0);
   assert.equal(unpressed.length, 1);
 });
+
+test('detectLinkPositionMismatch flags real map/tile drift while ignoring battle, uninitialized, and 1-tile lag', () => {
+  assert.deepEqual(
+    detectLinkPositionMismatch({ mapGroup: 0, mapNum: 9, x: 10, y: 12 }, { mapGroup: 0, mapNum: 9, x: 10, y: 12 }),
+    { mismatched: false, reason: null, tileDiff: 0 }
+  );
+  // 1-tile walking lag tolerated
+  assert.deepEqual(
+    detectLinkPositionMismatch({ mapGroup: 0, mapNum: 9, x: 11, y: 12 }, { mapGroup: 0, mapNum: 9, x: 10, y: 12 }),
+    { mismatched: false, reason: null, tileDiff: 1 }
+  );
+  // 2+ tile drift flagged
+  assert.deepEqual(
+    detectLinkPositionMismatch({ mapGroup: 0, mapNum: 9, x: 13, y: 12 }, { mapGroup: 0, mapNum: 9, x: 10, y: 12 }),
+    { mismatched: true, reason: 'tiles', tileDiff: 3 }
+  );
+  // Different map flagged immediately
+  assert.deepEqual(
+    detectLinkPositionMismatch({ mapGroup: 0, mapNum: 10, x: 5, y: 5 }, { mapGroup: 0, mapNum: 9, x: 5, y: 5 }),
+    { mismatched: true, reason: 'map', tileDiff: Infinity }
+  );
+  // Ignored in battle or uninitialized
+  assert.equal(
+    detectLinkPositionMismatch({ mapGroup: 0, mapNum: 10, x: 5, y: 5, inBattle: true }, { mapGroup: 0, mapNum: 9, x: 5, y: 5 }).mismatched,
+    false
+  );
+  assert.equal(
+    detectLinkPositionMismatch({ mapGroup: 0, mapNum: 0, x: 0, y: 0 }, { mapGroup: 0, mapNum: 9, x: 5, y: 5 }).mismatched,
+    false
+  );
+});
+
+test('MgbaBridge.readRemoteCoreMapPos reads partner core coordinates and blocks raw default mGBA keys list', async () => {
+  const { MgbaBridge, MGBA_DEFAULT_RAW_CODES, GEN3_EWRAM_LAYOUTS } = await import('../public/js/emulator/mgba-bridge.js');
+  assert.equal(MGBA_DEFAULT_RAW_CODES.has('ArrowUp'), true);
+  assert.equal(MGBA_DEFAULT_RAW_CODES.has('KeyZ'), true);
+
+  const emerald = GEN3_EWRAM_LAYOUTS.find((l) => l.version === 'emerald');
+  const fakeCanvas = { focus: () => {}, addEventListener: () => {} };
+  const bridge = new MgbaBridge(fakeCanvas, {});
+  const heap = new Uint8Array(0xa0000);
+  const dv = new DataView(heap.buffer);
+  const ewramBase = 0x10000;
+  const iwramBase = 0x50000;
+  const sb1 = 0x02025a00;
+  dv.setUint32(iwramBase + emerald.sb1PtrOff, sb1, true);
+  const sb1Local = ewramBase + (sb1 & 0x03ffff);
+  dv.setUint16(sb1Local + 0x00, 14, true);
+  dv.setUint16(sb1Local + 0x02, 7, true);
+  heap[sb1Local + 0x04] = 0;
+  heap[sb1Local + 0x05] = 9;
+
+  bridge.module = { HEAPU8: heap };
+  bridge.linkCableActive = true;
+  bridge.remoteEwramBase = ewramBase;
+  bridge.remoteIwramBase = iwramBase;
+  bridge.detectedLayout = emerald;
+
+  assert.deepEqual(bridge.readRemoteCoreMapPos(), { mapGroup: 0, mapNum: 9, x: 14, y: 7 });
+
+  bridge.linkCableActive = false;
+  assert.equal(bridge.readRemoteCoreMapPos(), null);
+});
+
+test('strictLockstep synchronizes two peers frame-by-frame with Frame-0 start barrier, tap latch, and exact mask barrier wait/resume', () => {
+  assert.equal(encodeButtonMask(new Set(['Right', 'A'])), LINK_BUTTON_BITS.Right | LINK_BUTTON_BITS.A);
+  assert.deepEqual(decodeButtonMask(LINK_BUTTON_BITS.Right | LINK_BUTTON_BITS.A), ['Right', 'A']);
+
+  const p1Applied = [];
+  const p2Applied = [];
+  const p1Frames = [];
+  const p2Frames = [];
+  let p1Pauses = 0;
+  let p1Resumes = 0;
+  let p2Resumes = 0;
+
+  const ctrl1 = new LinkCableSyncController({
+    localSlot: 1,
+    applyButton: (slot, btn, state) => p1Applied.push({ frame: ctrl1.frame, slot, btn, state }),
+    sendInputFrame: (evt) => p1Frames.push(evt),
+    onPauseForCatchup: () => { p1Pauses++; },
+    onResumeFromCatchup: () => { p1Resumes++; }
+  });
+  const ctrl2 = new LinkCableSyncController({
+    localSlot: 2,
+    applyButton: (slot, btn, state) => p2Applied.push({ frame: ctrl2.frame, slot, btn, state }),
+    sendInputFrame: (evt) => p2Frames.push(evt),
+    onResumeFromCatchup: () => { p2Resumes++; }
+  });
+
+  ctrl1.start('lnk-strict', { localSlot: 1, inputDelayFrames: 3, strictLockstep: true, waitForStartBarrier: true });
+  ctrl2.start('lnk-strict', { localSlot: 2, inputDelayFrames: 3, strictLockstep: true, waitForStartBarrier: true });
+
+  const stepOne = (c) => {
+    c.onCoreVideoFrameEnded({ callbacksPerStep: 2 });
+    c.onCoreVideoFrameEnded({ callbacksPerStep: 2 });
+  };
+
+  // Start barrier prevents advancing before LINK_CORE_GO
+  stepOne(ctrl1);
+  stepOne(ctrl2);
+  assert.equal(ctrl1.frame, 0);
+  assert.equal(ctrl2.frame, 0);
+  assert.equal(p1Frames.length, 0);
+
+  // Release start barrier simultaneously on both
+  assert.equal(ctrl1.releaseStartBarrier(), true);
+  assert.equal(ctrl2.releaseStartBarrier(), true);
+  assert.equal(p1Resumes, 1);
+  assert.equal(p2Resumes, 1);
+  assert.equal(p1Frames.length, 1);
+  assert.equal(p1Frames[0].frame, 3);
+  assert.equal(p1Frames[0].mask, 0);
+
+  // Relay initial frame 3 masks
+  assert.equal(ctrl2.handleRemoteInputFrame(p1Frames.shift()), true);
+  assert.equal(ctrl1.handleRemoteInputFrame(p2Frames.shift()), true);
+
+  // Advance frames 1 & 2 (pre-filled); ctrl1 taps A (down+up within 1 frame!) before frame 1
+  ctrl1.handleLocalInput('A', 'down');
+  ctrl1.handleLocalInput('A', 'up');
+  ctrl2.handleLocalInput('Right', 'down');
+  stepOne(ctrl1); // sends frame 4 (with tapped A) & commits frame 1
+  stepOne(ctrl2); // sends frame 4 (with held Right) & commits frame 1
+  assert.equal(ctrl1.frame, 1);
+  assert.equal(ctrl2.frame, 1);
+  assert.equal(p1Frames[0].mask, LINK_BUTTON_BITS.A);
+  assert.equal(p2Frames[0].mask, LINK_BUTTON_BITS.Right);
+
+  // Deliver frame 4 to ctrl2, HOLD frame 4 away from ctrl1 to test strict barrier pause!
+  assert.equal(ctrl2.handleRemoteInputFrame(p1Frames.shift()), true);
+  const delayedFrame4FromP2 = p2Frames.shift();
+
+  // Advance frames 2 & 3 on both (pre-filled + relayed frame 3)
+  stepOne(ctrl1); // sends frame 5 (mask 0, tap cleared!), commits frame 2
+  stepOne(ctrl2); // sends frame 5 (Right held), commits frame 2
+  stepOne(ctrl1); // sends frame 6, commits frame 3
+  stepOne(ctrl2); // sends frame 6, commits frame 3
+  assert.equal(ctrl1.frame, 3);
+  assert.equal(ctrl2.frame, 3);
+
+  // Frame 4 on ctrl1 MUST PAUSE because delayedFrame4FromP2 hasn't arrived yet!
+  stepOne(ctrl1);
+  assert.equal(ctrl1.frame, 3);
+  assert.equal(ctrl1.waitingForPartner, true);
+  assert.equal(p1Pauses, 1);
+  // Extra callbacks while paused do not advance frame or re-send frame 7
+  const sentBefore = p1Frames.length;
+  stepOne(ctrl1);
+  assert.equal(ctrl1.frame, 3);
+  assert.equal(p1Frames.length, sentBefore);
+
+  // Frame 4 on ctrl2 succeeds because ctrl1's frame 4 already arrived
+  stepOne(ctrl2);
+  assert.equal(ctrl2.frame, 4);
+
+  // Now delayedFrame4FromP2 arrives on ctrl1 -> immediately unblocks, commits frame 4, matches ctrl2 bit-for-bit!
+  assert.equal(ctrl1.handleRemoteInputFrame(delayedFrame4FromP2), true);
+  assert.equal(ctrl1.frame, 4);
+  assert.equal(ctrl1.waitingForPartner, false);
+  assert.equal(p1Resumes, 2);
+  assert.deepEqual(p1Applied, [
+    { frame: 4, slot: 1, btn: 'A', state: 'down' },
+    { frame: 4, slot: 2, btn: 'Right', state: 'down' }
+  ]);
+  assert.deepEqual(p2Applied, p1Applied);
+
+  // Verify no duplicate frames were emitted by ctrl1
+  const sentFrameNums = p1Frames.map((f) => f.frame);
+  assert.equal(new Set(sentFrameNums).size, sentFrameNums.length);
+
+  // Clean reset clears barrier state
+  ctrl1.reset({ releaseHeld: false });
+  ctrl2.reset({ releaseHeld: false });
+  assert.equal(ctrl1.strictLockstep, false);
+  assert.equal(ctrl1.startBarrierPending, false);
+});
+
+
 
 
 

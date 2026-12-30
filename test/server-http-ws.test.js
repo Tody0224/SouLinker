@@ -927,6 +927,23 @@ test('WebSocket GBA Quetzal peer-to-peer Cabo Link mediator (no GBA screen strea
     assert.equal(p1GotP2Input.button, 'A');
     assert.equal(p1GotP2Input.state, 'down');
 
+    // 4b. Frame-0 start barrier (LINK_CORE_READY -> LINK_CORE_GO only after both peers ready)
+    host.sendJson({ type: 'LINK_CORE_READY', sessionId: p1Start.sessionId });
+    guest.sendJson({ type: 'LINK_CORE_READY', sessionId: p2Start.sessionId });
+    const [p1Go, p2Go] = await Promise.all([
+      host.nextMessage((m) => m.type === 'LINK_CORE_GO'),
+      guest.nextMessage((m) => m.type === 'LINK_CORE_GO')
+    ]);
+    assert.equal(p1Go.sessionId, p1Start.sessionId);
+    assert.equal(p2Go.sessionId, p2Start.sessionId);
+
+    // 4c. Per-frame 10-bit input mask relay (LINK_INPUT_FRAME -> LINK_REMOTE_INPUT_FRAME)
+    host.sendJson({ type: 'LINK_INPUT_FRAME', sessionId: p1Start.sessionId, frame: 8, mask: 0x018 | 0xf000 });
+    const p2GotFrame = await guest.nextMessage((m) => m.type === 'LINK_REMOTE_INPUT_FRAME');
+    assert.equal(p2GotFrame.slot, 1);
+    assert.equal(p2GotFrame.frame, 8);
+    assert.equal(p2GotFrame.mask, 0x018);
+
     // Confirm no COOP_FRAME leaked to guest
     assert.equal(
       guest.received.some((m) => m.type === 'COOP_FRAME'),

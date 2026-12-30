@@ -22,6 +22,19 @@ export const DEFAULT_KEYMAP = {
   FastForward: { code: 'Tab', label: 'Tab' }
 };
 
+export const MGBA_DEFAULT_RAW_CODES = new Set([
+  'ArrowUp',
+  'ArrowDown',
+  'ArrowLeft',
+  'ArrowRight',
+  'KeyZ',
+  'KeyX',
+  'KeyA',
+  'KeyS',
+  'Enter',
+  'Backspace'
+]);
+
 export const GBA_BUTTON_LIST = [
   { id: 'Up', name: 'D-Pad Cima' },
   { id: 'Down', name: 'D-Pad Baixo' },
@@ -871,6 +884,8 @@ export class MgbaBridge {
     this._fsSyncQueued = false;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
+    this.remoteEwramBase = null;
+    this.remoteIwramBase = null;
     this.detectedLayout = null;
     this.preferredGameVersion = options.preferredGameVersion || null;
     this.lastScanAt = -Infinity;
@@ -1009,7 +1024,14 @@ export class MgbaBridge {
         if (modalOpen || controlsModalOpen) return;
 
         const matchedBtn = Object.keys(this.keymap).find((btn) => this.keymap[btn]?.code === e.code);
-        if (!matchedBtn) return;
+        if (!matchedBtn) {
+          // Impede que teclas padrão do mGBA vazem direto para o núcleo local e desviem os bonecos
+          if (this.linkCableActive && MGBA_DEFAULT_RAW_CODES.has(e.code)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+          return;
+        }
 
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1041,7 +1063,13 @@ export class MgbaBridge {
       (e) => {
         if (!this.keyboardActive || this.isRemapping) return;
         const matchedBtn = Object.keys(this.keymap).find((btn) => this.keymap[btn]?.code === e.code);
-        if (!matchedBtn) return;
+        if (!matchedBtn) {
+          if (this.linkCableActive && MGBA_DEFAULT_RAW_CODES.has(e.code)) {
+            e.preventDefault();
+            e.stopImmediatePropagation();
+          }
+          return;
+        }
 
         e.preventDefault();
         e.stopImmediatePropagation();
@@ -1297,6 +1325,8 @@ export class MgbaBridge {
     this.romHash = await this.computeSha1(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
+    this.remoteEwramBase = null;
+    this.remoteIwramBase = null;
     this.detectedLayout = null;
 
     await this._ensureMgbaDataAvailable();
@@ -1611,7 +1641,8 @@ export class MgbaBridge {
     p2SaveBytes = undefined,
     romBytesOverride = null,
     onVideoFrameEnded = null,
-    onSaveDataUpdated = null
+    onSaveDataUpdated = null,
+    pauseOnStart = false
   } = {}) {
     if (!this.isLinkCableSupported() || !this.module.FS) {
       return { started: false, reason: 'UNSUPPORTED' };
@@ -1701,6 +1732,13 @@ export class MgbaBridge {
         this.module.linkLocalSetActivePlayer(slot);
       } catch {}
 
+      if (pauseOnStart) {
+        try {
+          this.module.pauseGame?.();
+          this.isPaused = true;
+        } catch {}
+      }
+
       try {
         this.module.addCoreCallbacks?.({
           videoFrameEndedCallback: typeof onVideoFrameEnded === 'function' ? onVideoFrameEnded : null,
@@ -1713,6 +1751,8 @@ export class MgbaBridge {
 
       this.cachedEwramBase = null;
       this.cachedIwramBase = null;
+      this.remoteEwramBase = null;
+      this.remoteIwramBase = null;
       this.detectedLayout = null;
       if (typeof this.module.setVolume === 'function') {
         this.module.setVolume(this.getEffectiveVolume());
@@ -1732,6 +1772,8 @@ export class MgbaBridge {
       this.linkActivePlayer = target;
       this.cachedEwramBase = null;
       this.cachedIwramBase = null;
+      this.remoteEwramBase = null;
+      this.remoteIwramBase = null;
       this.detectedLayout = null;
       return true;
     } catch (err) {
@@ -1770,6 +1812,8 @@ export class MgbaBridge {
     this._linkRemoteIdentity = null;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
+    this.remoteEwramBase = null;
+    this.remoteIwramBase = null;
     this.detectedLayout = null;
     if (reloadSinglePlayer && this._lastRomFile && this._lastRomBytes && this.module?.FS) {
       try {
@@ -2181,8 +2225,24 @@ export class MgbaBridge {
           this.cachedEwramBase = picked.ewramBase;
           this.cachedIwramBase = picked.iwramBase;
           this.detectedLayout = picked.layout;
+          const remoteSlot = this.linkLocalSlot === 1 ? 2 : 1;
+          const remotePicked = pickLinkCoreRegion(
+            pairs,
+            this._linkRemoteIdentity,
+            this._linkLocalIdentity,
+            remoteSlot
+          );
+          if (remotePicked && remotePicked.ewramBase !== picked.ewramBase) {
+            this.remoteEwramBase = remotePicked.ewramBase;
+            this.remoteIwramBase = remotePicked.iwramBase;
+          } else {
+            this.remoteEwramBase = null;
+            this.remoteIwramBase = null;
+          }
           this._linkScanBackoffMs = 1200;
         } else {
+          this.remoteEwramBase = null;
+          this.remoteIwramBase = null;
           this._linkScanBackoffMs = Math.min(4000, (this._linkScanBackoffMs || 1200) + 800);
         }
         return;
@@ -2299,6 +2359,35 @@ export class MgbaBridge {
     }
   }
 
+  /**
+   * Lê mapa e coordenadas X/Y do núcleo espelhado do parceiro (zero varredura extra no heap).
+   */
+  readRemoteCoreMapPos() {
+    if (!this.linkCableActive || this.remoteEwramBase === null || this.remoteIwramBase === null || !this.detectedLayout) {
+      return null;
+    }
+    const heap = this.getHeapU8();
+    if (!heap) return null;
+    const ptrOff = this.detectedLayout.sb1PtrOff;
+    if (this.remoteIwramBase + ptrOff + 4 > heap.length) return null;
+
+    const dv = new DataView(heap.buffer, heap.byteOffset, heap.byteLength);
+    const sb1Addr = dv.getUint32(this.remoteIwramBase + ptrOff, true);
+    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
+
+    const localOff = this.remoteEwramBase + (sb1Addr & 0x03FFFF);
+    if (localOff < 0 || localOff + 6 > heap.length) return null;
+
+    const x = ((heap[localOff] | (heap[localOff + 1] << 8)) << 16) >> 16;
+    const y = ((heap[localOff + 2] | (heap[localOff + 3] << 8)) << 16) >> 16;
+    const mapGroup = heap[localOff + 4];
+    const mapNum = heap[localOff + 5];
+    if (mapGroup > 45 || mapNum > 140 || x < -10 || y < -10 || x > 512 || y > 512) {
+      return null;
+    }
+    return { mapGroup, mapNum, x, y };
+  }
+
   releaseSession() {
     if (this._persistSaveTimer) {
       clearTimeout(this._persistSaveTimer);
@@ -2321,6 +2410,8 @@ export class MgbaBridge {
     this._heapU8 = null;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
+    this.remoteEwramBase = null;
+    this.remoteIwramBase = null;
     this.detectedLayout = null;
     this.romHash = null;
     this.romName = null;

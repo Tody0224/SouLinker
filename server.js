@@ -146,6 +146,7 @@ function createInitialLinkCableState() {
     active: false,
     sessionId: '',
     readyPlayerIds: [],
+    coreReadyPlayerIds: [],
     p1PlayerId: '',
     p2PlayerId: '',
     romHash: '',
@@ -186,6 +187,7 @@ function cleanupPlayerLinkCable(room, player, reason = 'partner_disconnected') {
     lc.active = false;
     lc.sessionId = '';
     lc.readyPlayerIds = [];
+    lc.coreReadyPlayerIds = [];
     lc.p1PlayerId = '';
     lc.p2PlayerId = '';
     lc.romHash = '';
@@ -1920,6 +1922,7 @@ wss.on('connection', (ws) => {
           lc.active = true;
           lc.sessionId = sessionId;
           lc.readyPlayerIds = [p1.id, p2.id];
+          lc.coreReadyPlayerIds = [];
           lc.p1PlayerId = p1.id;
           lc.p2PlayerId = p2.id;
           lc.romHash = p1Data.romHash;
@@ -2015,6 +2018,56 @@ wss.on('connection', (ws) => {
       return;
     }
 
+    if (msg.type === 'LINK_CORE_READY') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      const lc = room.linkCable;
+      if (!lc || !lc.active) return;
+      if (msg.sessionId && lc.sessionId && msg.sessionId !== lc.sessionId) return;
+      if (player.id !== lc.p1PlayerId && player.id !== lc.p2PlayerId) return;
+
+      if (!Array.isArray(lc.coreReadyPlayerIds)) lc.coreReadyPlayerIds = [];
+      if (!lc.coreReadyPlayerIds.includes(player.id)) {
+        lc.coreReadyPlayerIds.push(player.id);
+      }
+
+      if (lc.coreReadyPlayerIds.includes(lc.p1PlayerId) && lc.coreReadyPlayerIds.includes(lc.p2PlayerId)) {
+        const goPayload = {
+          type: 'LINK_CORE_GO',
+          sessionId: lc.sessionId
+        };
+        const p1Peer = room.players.find((p) => p.id === lc.p1PlayerId && p.ws && p.ws.readyState === 1);
+        const p2Peer = room.players.find((p) => p.id === lc.p2PlayerId && p.ws && p.ws.readyState === 1);
+        if (p1Peer) sendJson(p1Peer.ws, goPayload);
+        if (p2Peer) sendJson(p2Peer.ws, goPayload);
+      }
+      return;
+    }
+
+    if (msg.type === 'LINK_INPUT_FRAME') {
+      if (!isCoopRoom(room) || room.console !== 'gba') return;
+      const lc = room.linkCable;
+      if (!lc || !lc.active) return;
+      if (msg.sessionId && lc.sessionId && msg.sessionId !== lc.sessionId) return;
+
+      const slot = player.id === lc.p1PlayerId ? 1 : player.id === lc.p2PlayerId ? 2 : 0;
+      if (!slot) return;
+
+      const frame = Math.max(0, Math.floor(Number(msg.frame) || 0));
+      const mask = (Number(msg.mask) || 0) & 0x3ff;
+      const otherId = slot === 1 ? lc.p2PlayerId : lc.p1PlayerId;
+      const otherPeer = room.players.find((p) => p.id === otherId && p.ws && p.ws.readyState === 1);
+      if (otherPeer) {
+        sendJson(otherPeer.ws, {
+          type: 'LINK_REMOTE_INPUT_FRAME',
+          sessionId: lc.sessionId,
+          slot,
+          frame,
+          mask
+        });
+      }
+      return;
+    }
+
     if (msg.type === 'LINK_CABLE_STOP') {
       if (!isCoopRoom(room) || room.console !== 'gba') return;
       const lc = ensureRoomLinkCable(room);
@@ -2024,6 +2077,7 @@ wss.on('connection', (ws) => {
         lc.active = false;
         lc.sessionId = '';
         lc.readyPlayerIds = [];
+        lc.coreReadyPlayerIds = [];
         lc.p1PlayerId = '';
         lc.p2PlayerId = '';
         lc.romHash = '';

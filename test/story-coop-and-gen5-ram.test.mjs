@@ -413,6 +413,8 @@ test('UI contract: DS manual route/badge buttons are completely removed and Stor
   assert.equal(appSrc.includes('isGbaLinkGuest'), false, 'Streaming de tela GBA (isGbaLinkGuest) deve estar removido');
   assert.equal(appSrc.includes('data-link-player'), false, 'Botões Tela P1/Tela P2 devem estar removidos');
   assert.equal(appSrc.includes('Cabo Link · Quetzal'), false, 'Painel antigo Cabo Link Quetzal deve estar removido');
+  assert.equal(appSrc.includes('data-testid="slnet-coop-panel"'), false, 'Card técnico FireRed Co-op SLNET deve estar removido da interface');
+  assert.ok(appSrc.includes('Carregue a ROM de Pokémon FireRed (USA) v1.0 (.gba) para jogar.'));
   assert.ok(appSrc.includes('FireRed Co-op · SLNET'));
   assert.ok(appSrc.includes('SouLinkerNetBridge'));
   assert.ok(appSrc.includes('applyBpsPatch'));

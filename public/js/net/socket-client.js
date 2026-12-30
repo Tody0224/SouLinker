@@ -78,10 +78,14 @@ export class SoulLinkSocketClient {
           this.handlers.onCoopBattleSyncBack(msg);
         } else if (msg.type === 'LINK_SESSION_START' && this.handlers.onLinkSessionStart) {
           this.handlers.onLinkSessionStart(msg);
+        } else if (msg.type === 'LINK_CORE_GO' && this.handlers.onLinkCoreGo) {
+          this.handlers.onLinkCoreGo(msg);
         } else if (msg.type === 'LINK_SESSION_ENDED' && this.handlers.onLinkSessionEnded) {
           this.handlers.onLinkSessionEnded(msg);
         } else if (msg.type === 'LINK_REMOTE_INPUT' && this.handlers.onLinkRemoteInput) {
           this.handlers.onLinkRemoteInput(msg);
+        } else if (msg.type === 'LINK_REMOTE_INPUT_FRAME' && this.handlers.onLinkRemoteInputFrame) {
+          this.handlers.onLinkRemoteInputFrame(msg);
         } else if (msg.type === 'LINK_REMOTE_FRAME_SYNC' && this.handlers.onLinkRemoteFrameSync) {
           this.handlers.onLinkRemoteFrameSync(msg);
         } else if (msg.type === 'LINK4_HOST_START' && this.handlers.onLink4HostStart) {

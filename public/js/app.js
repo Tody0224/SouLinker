@@ -2646,9 +2646,15 @@ class SoulLinkApp {
         : 'Carregar ROM de Pokémon (.gba)';
     }
     if (gbaDesc) {
-      gbaDesc.textContent = this.isRoomCoop()
-        ? 'Cada jogador carrega sua ROM Pokémon FireRed (USA) v1.0 (.gba) — o patch PokeMMO + 2v2 (3+3) é aplicado automaticamente no navegador (1 emulador por pessoa).'
-        : 'Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.';
+      if (this.isRoomCoop()) {
+        gbaDesc.textContent = 'Carregue a ROM de Pokémon FireRed (USA) v1.0 (.gba) para jogar.';
+      } else if (this.room?.gameVersion === 'firered') {
+        gbaDesc.textContent = 'Carregue a ROM de Pokémon FireRed (.gba) para jogar.';
+      } else if (this.room?.gameVersion === 'emerald') {
+        gbaDesc.textContent = 'Carregue a ROM de Pokémon Emerald (.gba) para jogar.';
+      } else {
+        gbaDesc.textContent = 'Carregue sua ROM de Pokémon (.gba) para jogar.';
+      }
     }
     gbaBtn?.classList.remove('hidden');
     if (!this.isNdsMode() && !this.romLoaded) {
@@ -5002,62 +5008,7 @@ class SoulLinkApp {
         const sc = this.room.storyCoop || {};
 
         if (!this.isNdsMode()) {
-          const playersList = this.room.players || [];
-          const connectedOthers = playersList.filter((p) => p.id !== this.playerId && p.connected);
-          const slnetDetected = Boolean(this.slNetBridge?.detected);
-          const slnetOnline = Boolean(slnetDetected && connectedOthers.length > 0 && this.socket?.connected);
-
-          let statusLabel = 'Carregue FireRed 1.0';
-          let statusWaiting = true;
-          if (slnetOnline) {
-            statusLabel = 'SLNET · 60 FPS';
-            statusWaiting = false;
-          } else if (slnetDetected) {
-            statusLabel = 'Aguardando parceiro';
-            statusWaiting = true;
-          } else if (this.romLoaded) {
-            statusLabel = 'ROM sem SLNET';
-            statusWaiting = true;
-          }
-
-          const playersRows = playersList
-            .map((p) => {
-              const isMeRow = p.id === this.playerId;
-              const hasRom = isMeRow ? this.romLoaded : Boolean(p.connected && p.romHash);
-              let stateText = 'Desconectado';
-              if (p.connected || isMeRow) {
-                if (isMeRow && slnetDetected) {
-                  stateText = `${p.isHost ? 'P1' : 'P2'} · SLNET ativo`;
-                } else if (hasRom) {
-                  stateText = `${p.isHost ? 'P1' : 'P2'} · ROM carregada`;
-                } else {
-                  stateText = `${p.isHost ? 'P1' : 'P2'} · Sem ROM`;
-                }
-              }
-              return `
-                <div class="story-coop-meta-row">
-                  <span>${escapeHtml(p.name)}${isMeRow ? ' (você)' : ''}</span>
-                  <span>${escapeHtml(stateText)}</span>
-                </div>
-              `;
-            })
-            .join('');
-
-          return `
-            <section class="story-coop-card" data-testid="slnet-coop-panel">
-              <div class="story-coop-head">
-                <span class="story-coop-title">FireRed Co-op · SLNET</span>
-                <span class="story-coop-live-tag ${statusWaiting ? 'is-waiting' : ''}">${escapeHtml(statusLabel)}</span>
-              </div>
-              ${playersRows}
-              <p class="story-coop-hint">
-                Cada jogador carrega <strong>Pokémon FireRed (USA) v1.0 (.gba)</strong> (patch <code>.bps</code> automático).<br/>
-                • <strong>Mapa:</strong> seu amigo anda com você em tempo real.<br/>
-                • <strong>Treinadores:</strong> menu de espera (<strong>A</strong> sozinho · <strong>B</strong> cancelar · amigo entra em <strong>2v2 3+3</strong>).<br/>
-                • <strong>Selvagens em Dupla:</strong> ative em <strong>Start → Options → WILD CO-OP</strong>.
-              </p>
-            </section>
-          `;
+          return '';
         }
 
         if (!this.isStoryCoopRoom()) return '';
