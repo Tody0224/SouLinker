@@ -5022,19 +5022,21 @@ select option {
 }
 
 .items-filter-bar {
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
+  display: flex;
+  flex-wrap: wrap;
   gap: 4px;
 }
 
 .items-filter-btn {
+  flex: 1 1 auto;
   background: rgba(15, 21, 38, 0.75);
   border: 1px solid rgba(148, 163, 184, 0.22);
   color: rgba(226, 232, 240, 0.8);
   border-radius: 7px;
-  padding: 5px 4px;
-  font-size: 11px;
+  padding: 5px 6px;
+  font-size: 10.5px;
   font-weight: 600;
+  white-space: nowrap;
   cursor: pointer;
   transition: background 0.15s, border-color 0.15s, color 0.15s;
 }
@@ -5077,7 +5079,7 @@ select option {
 .items-radar-legend {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: 8px;
   font-size: 10px;
   color: rgba(203, 213, 240, 0.8);
 }
@@ -5089,6 +5091,11 @@ select option {
   border-radius: 999px;
   margin-right: 4px;
   vertical-align: middle;
+}
+
+.items-radar-dot.is-diamond {
+  border-radius: 1px;
+  transform: rotate(45deg);
 }
 
 .items-group-title {
@@ -5161,6 +5168,12 @@ select option {
   background: rgba(245, 158, 11, 0.18);
   border: 1px solid rgba(251, 191, 36, 0.45);
   color: #fcd34d;
+}
+
+.item-kind-pill.npc-gift {
+  background: rgba(168, 85, 247, 0.2);
+  border: 1px solid rgba(192, 132, 252, 0.48);
+  color: #e9d5ff;
 }
 
 .item-kind-pill.collected {

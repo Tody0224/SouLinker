@@ -263,10 +263,36 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   assert.equal(mon.isFlagSet(1189, fb), true);
   assert.equal(mon.isFlagSet(462, fb), false);
 
-  // Oak's Lab starter Poké Balls & other non-item Poké Balls must NOT appear as ground items
+  // Live SaveBlock1.vars u16 reading on firered_slnet (+0x1000, VARS_START = 0x4000)
+  const varsBase = sb1Off + GEN3_OFFSETS.firered_slnet.varsOffset;
+  const daisyVarId = 0x4058; // VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE
+  assert.equal(mon.getVar(daisyVarId), 0);
+  ewram[varsBase + (daisyVarId - 0x4000) * 2] = 2;
+  const vb = mon.readSaveVarsBlock();
+  assert.ok(vb && vb.length === 512);
+  assert.equal(mon.getVar(daisyVarId, vb), 2);
+
+  // Oak's Lab starter Poké Balls & other non-item Poké Balls must NOT appear as ground items,
+  // while Pallet Town NPC gifts (Daisy Town Map + Prof. Oak 5 Poké Balls) MUST be tracked
   const pallet = getFireRedLocationItems(3, 0);
   assert.equal(pallet.sectionName, 'Pallet Town');
   assert.equal(pallet.ground.length, 0, 'Pallet Town / Oak Lab não deve listar as Poké Balls dos iniciais como itens de chão');
+  const daisyGift = pallet.npcs.find((n) => n.npc === 'Daisy' && n.item === 'Town Map');
+  assert.ok(daisyGift && daisyGift.x === 5 && daisyGift.y === 4 && daisyGift.var === 0x4058 && daisyGift.varMin === 2);
+  const oakGift = pallet.npcs.find((n) => n.npc === 'Prof. Oak' && n.item === 'Poké Ball' && n.qty === 5);
+  assert.ok(oakGift && oakGift.flag === 0x829);
+
+  // Celadon Thirsty Girl 3 TMs & exact TM move names from sTMHMMoves[]
+  assert.ok(celadon.npcs.some((n) => n.npc === 'Garota com Sede' && n.item === 'TM16 (Light Screen)'));
+  assert.ok(celadon.npcs.some((n) => n.npc === 'Garota com Sede' && n.item === 'TM20 (Safeguard)'));
+  assert.ok(celadon.npcs.some((n) => n.npc === 'Garota com Sede' && n.item === 'TM33 (Reflect)'));
+  assert.ok(celadon.npcs.some((n) => n.npc === 'Erika' && n.item === 'TM19 (Giga Drain)'));
+  assert.ok(viridian.npcs.some((n) => n.npc === 'Giovanni' && n.item === 'TM26 (Earthquake)'));
+
+  // Every extracted NPC gift must have either a SaveBlock1 flag or var tracker
+  const allNpcs = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.npcs || []);
+  assert.ok(allNpcs.length >= 45, 'Deve extrair todos os NPCs que dão itens em Kanto/Sevii');
+  assert.equal(allNpcs.filter((n) => n.flag == null && n.var == null).length, 0, 'Todo NPC presenteador deve ter flag ou var rastreável');
 
   // Rocket Hideout B4F key items (Silph Scope, Lift Key) must remain cleanly named
   const hideout = getFireRedLocationItems(1, 45);
@@ -280,6 +306,7 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   assert.ok(html.includes('data-right-tab="stats"'));
   assert.ok(appJs.includes('firered-items-panel'));
   assert.ok(appJs.includes('items-radar'));
+  assert.ok(appJs.includes('data-radar-kind="npc"') && appJs.includes('data-items-filter="npc"'));
   assert.ok(appJs.includes('facingAngle') && appJs.includes('prevFacing !== pose.facing'));
   assert.ok(appJs.includes('eviv-stats-panel'));
 });

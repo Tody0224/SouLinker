@@ -52,6 +52,7 @@ export const GEN3_OFFSETS = {
     optionsBattleOffset: 0x15,    // Bit 1 (0x02): 0 = SHIFT, 1 = SET
     optionsBattleSetMask: 0x02,
     flagsOffset: 0x0EE0,          // SaveBlock1.flags
+    varsOffset: 0x1000,           // SaveBlock1.vars (256 u16 = 512 bytes, VARS_START = 0x4000)
     trainerFlagsOffset: 0x0F80,   // SaveBlock1.flags + (0x500 >> 3): 768 treinadores (96 bytes)
     trainerFlagsLength: 96,
     badgeFlagStart: 0x820         // FLAG_BADGE01_GET..08
@@ -72,6 +73,7 @@ export const GEN3_OFFSETS = {
     optionsBattleOffset: 0x15,
     optionsBattleSetMask: 0x02,
     flagsOffset: 0x0EE0,          // SaveBlock1.flags (288 bytes = 2304 flags)
+    varsOffset: 0x1000,           // SaveBlock1.vars (256 u16 = 512 bytes, VARS_START = 0x4000)
     trainerFlagsOffset: 0x0F80,
     trainerFlagsLength: 96,
     badgeFlagStart: 0x820
@@ -802,6 +804,31 @@ export class Gen3MemoryMonitor {
     const bitMask = 1 << (id & 7);
     if (byteIdx >= flags.length) return false;
     return (flags[byteIdx] & bitMask) !== 0;
+  }
+
+  /**
+   * Lê o bloco completo de variáveis de evento da SaveBlock1 (256 u16 = 512 bytes, VARS_START = 0x4000).
+   */
+  readSaveVarsBlock() {
+    if (!this.bridge.isReady() || this.isQuetzal || !this.offsets.varsOffset) return null;
+    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
+    const raw = this.bridge.readBytes(sb1Addr + this.offsets.varsOffset, 512);
+    if (!raw || raw.length < 512) return null;
+    return raw;
+  }
+
+  /**
+   * Lê uma variável de evento específica (ex.: 0x4058 VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE).
+   */
+  getVar(varId, cachedVarsBlock = null) {
+    const id = Number(varId);
+    if (!Number.isInteger(id) || id < 0x4000 || id >= 0x4100) return 0;
+    const vars = cachedVarsBlock || this.readSaveVarsBlock();
+    if (!vars) return 0;
+    const off = (id - 0x4000) * 2;
+    if (off + 1 >= vars.length) return 0;
+    return vars[off] | (vars[off + 1] << 8);
   }
 
   /**

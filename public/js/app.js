@@ -5350,6 +5350,7 @@ class SoulLinkApp {
       }
     } else if (this.activeRightTab === 'items') {
       const flagsBlock = !this.isNdsMode() && this.romLoaded ? this.monitor.readSaveFlagsBlock() : null;
+      const varsBlock = !this.isNdsMode() && this.romLoaded ? this.monitor.readSaveVarsBlock() : null;
       const pose = !this.isNdsMode() ? this.localPose : null;
       const liveLoc = pose ? getFireRedLocationItems(pose.mapGroup, pose.mapNum) : null;
 
@@ -5363,6 +5364,7 @@ class SoulLinkApp {
           sectionName: s.name,
           ground: s.ground || [],
           hidden: s.hidden || [],
+          npcs: s.npcs || [],
           shops: s.shops || []
         };
       } else if (!activeLoc) {
@@ -5374,14 +5376,18 @@ class SoulLinkApp {
           sectionName: fallback?.name || 'Viridian City',
           ground: fallback?.ground || [],
           hidden: fallback?.hidden || [],
+          npcs: fallback?.npcs || [],
           shops: fallback?.shops || []
         };
       }
 
       const enrichItem = (it, kind, idx) => {
-        const collected = flagsBlock && it.flag !== null && it.flag !== undefined
-          ? this.monitor.isFlagSet(it.flag, flagsBlock)
-          : false;
+        let collected = false;
+        if (flagsBlock && it.flag !== null && it.flag !== undefined) {
+          collected = this.monitor.isFlagSet(it.flag, flagsBlock);
+        } else if (varsBlock && it.var !== null && it.var !== undefined) {
+          collected = this.monitor.getVar(it.var, varsBlock) >= (it.varMin ?? 1);
+        }
         const onSameMap = Boolean(pose && liveLoc && it.mapKey === liveLoc.mapKey);
         const rel = onSameMap ? formatRelativeItemPosition(pose.x, pose.y, it.x, it.y) : null;
         return {
@@ -5394,8 +5400,9 @@ class SoulLinkApp {
         };
       };
 
-      const groundList = activeLoc.ground.map((it, idx) => enrichItem(it, 'ground', idx));
-      const hiddenList = activeLoc.hidden.map((it, idx) => enrichItem(it, 'hidden', idx));
+      const groundList = (activeLoc.ground || []).map((it, idx) => enrichItem(it, 'ground', idx));
+      const hiddenList = (activeLoc.hidden || []).map((it, idx) => enrichItem(it, 'hidden', idx));
+      const npcList = (activeLoc.npcs || []).map((it, idx) => enrichItem(it, 'npc', idx));
       const shopsList = activeLoc.shops || [];
 
       const sortCollectibles = (a, b) => {
@@ -5407,16 +5414,19 @@ class SoulLinkApp {
       };
       groundList.sort(sortCollectibles);
       hiddenList.sort(sortCollectibles);
+      npcList.sort(sortCollectibles);
 
-      const totalCollectibles = groundList.length + hiddenList.length;
+      const totalCollectibles = groundList.length + hiddenList.length + npcList.length;
       const collectedCount =
-        groundList.filter((i) => i.collected).length + hiddenList.filter((i) => i.collected).length;
+        groundList.filter((i) => i.collected).length +
+        hiddenList.filter((i) => i.collected).length +
+        npcList.filter((i) => i.collected).length;
 
       const allSectionsSorted = Object.entries(FIRERED_SECTION_ITEMS)
         .map(([secKey, s]) => ({ secKey, name: s.name }))
         .sort((a, b) => a.name.localeCompare(b.name));
 
-      const sameMapItems = [...groundList, ...hiddenList].filter((i) => i.onSameMap);
+      const sameMapItems = [...groundList, ...hiddenList, ...npcList].filter((i) => i.onSameMap);
       let radarHtml = '';
       if (pose && !this.itemsManualSection && sameMapItems.length > 0) {
         const W = 220;
@@ -5429,7 +5439,15 @@ class SoulLinkApp {
         );
         const scaleX = (W / 2 - 14) / maxRange;
         const scaleY = (H / 2 - 12) / maxRange;
-        const dotsSvg = sameMapItems
+        // Draw collected items first so uncollected markers and selected highlights stay on top
+        const radarOrdered = [...sameMapItems].sort((a, b) => {
+          const aSel = this.itemsSelectedKey === a.uid ? 1 : 0;
+          const bSel = this.itemsSelectedKey === b.uid ? 1 : 0;
+          if (aSel !== bSel) return aSel - bSel;
+          if (a.collected !== b.collected) return a.collected ? -1 : 1;
+          return 0;
+        });
+        const dotsSvg = radarOrdered
           .map((it) => {
             const px = Math.round(cx + it.rel.dx * scaleX);
             const py = Math.round(cy + it.rel.dy * scaleY);
@@ -5438,11 +5456,26 @@ class SoulLinkApp {
               ? '#475569'
               : it.kind === 'ground'
                 ? '#f87171'
-                : '#fbbf24';
+                : it.kind === 'npc'
+                  ? '#c084fc'
+                  : '#fbbf24';
+            const tip = it.kind === 'npc' && it.npc
+              ? `${it.npc}: ${it.item} (${it.x}, ${it.y})`
+              : `${it.item} (${it.x}, ${it.y})`;
+            if (it.kind === 'npc') {
+              const r = isSel ? 5.5 : 4.5;
+              const pts = `${px},${py - r} ${px + r},${py} ${px},${py + r} ${px - r},${py}`;
+              return `
+                ${isSel ? `<circle cx="${px}" cy="${py}" r="8.5" fill="none" stroke="#38bdf8" stroke-width="1.5" />` : ''}
+                <polygon points="${pts}" fill="${color}" stroke="#06120e" stroke-width="1" data-radar-kind="npc">
+                  <title>${escapeHtml(tip)}</title>
+                </polygon>
+              `;
+            }
             return `
               ${isSel ? `<circle cx="${px}" cy="${py}" r="8" fill="none" stroke="#38bdf8" stroke-width="1.5" />` : ''}
-              <circle cx="${px}" cy="${py}" r="${isSel ? 4.5 : 3.5}" fill="${color}" stroke="#06120e" stroke-width="1">
-                <title>${escapeHtml(it.item)} (${it.x}, ${it.y})</title>
+              <circle cx="${px}" cy="${py}" r="${isSel ? 4.5 : 3.5}" fill="${color}" stroke="#06120e" stroke-width="1" data-radar-kind="${it.kind}">
+                <title>${escapeHtml(tip)}</title>
               </circle>
             `;
           })
@@ -5472,6 +5505,7 @@ class SoulLinkApp {
               <span><i class="items-radar-dot" style="background:#34d399"></i>Você</span>
               <span><i class="items-radar-dot" style="background:#f87171"></i>Chão</span>
               <span><i class="items-radar-dot" style="background:#fbbf24"></i>Escondido</span>
+              <span><i class="items-radar-dot is-diamond" style="background:#c084fc"></i>NPC</span>
               <span><i class="items-radar-dot" style="background:#475569"></i>Coletado</span>
             </div>
           </div>
@@ -5480,14 +5514,22 @@ class SoulLinkApp {
 
       const renderCollectibleCard = (it) => {
         const qtyStr = it.qty > 1 ? ` ×${it.qty}` : '';
-        const pillClass = it.collected ? 'collected' : it.kind === 'ground' ? 'ground' : 'hidden-item';
+        const pillClass = it.collected
+          ? 'collected'
+          : it.kind === 'ground'
+            ? 'ground'
+            : it.kind === 'npc'
+              ? 'npc-gift'
+              : 'hidden-item';
         const pillText = it.collected
           ? 'Coletado ✓'
           : it.kind === 'ground'
             ? 'Chão'
-            : it.underfoot
-              ? 'Sob os pés'
-              : 'Escondido';
+            : it.kind === 'npc'
+              ? `NPC · ${it.npc || 'Presente'}`
+              : it.underfoot
+                ? 'Sob os pés'
+                : 'Escondido';
         const locLabel = it.onSameMap
           ? `X:${it.x} Y:${it.y}`
           : `${it.mapName} · X:${it.x} Y:${it.y}`;
@@ -5500,7 +5542,7 @@ class SoulLinkApp {
           <div class="item-row-card ${it.collected ? 'is-collected' : ''} ${this.itemsSelectedKey === it.uid ? 'is-selected' : ''}" data-item-uid="${escapeHtml(it.uid)}">
             <div class="item-row-top">
               <span class="item-row-name">${escapeHtml(it.item)}${qtyStr}</span>
-              <span class="item-kind-pill ${pillClass}">${pillText}</span>
+              <span class="item-kind-pill ${pillClass}">${escapeHtml(pillText)}</span>
             </div>
             <div class="item-row-meta">
               <span>${escapeHtml(locLabel)}</span>
@@ -5513,6 +5555,7 @@ class SoulLinkApp {
       const filter = this.itemsFilter || 'all';
       const showGround = filter === 'all' || filter === 'ground';
       const showHidden = filter === 'all' || filter === 'hidden';
+      const showNpcs = filter === 'all' || filter === 'npc';
       const showShops = filter === 'all' || filter === 'shops';
 
       const groundHtml =
@@ -5523,6 +5566,11 @@ class SoulLinkApp {
       const hiddenHtml =
         showHidden && hiddenList.length > 0
           ? `<div class="items-group-title"><span>Itens Escondidos</span><span>${hiddenList.filter((i) => i.collected).length}/${hiddenList.length}</span></div>${hiddenList.map(renderCollectibleCard).join('')}`
+          : '';
+
+      const npcsHtml =
+        showNpcs && npcList.length > 0
+          ? `<div class="items-group-title"><span>NPCs que dão itens</span><span>${npcList.filter((i) => i.collected).length}/${npcList.length}</span></div>${npcList.map(renderCollectibleCard).join('')}`
           : '';
 
       const shopsHtml =
@@ -5552,7 +5600,7 @@ class SoulLinkApp {
           : '';
 
       const emptyMsg =
-        !groundHtml && !hiddenHtml && !shopsHtml
+        !groundHtml && !hiddenHtml && !npcsHtml && !shopsHtml
           ? '<p class="muted" style="text-align:center; padding:12px 4px;">Nenhum item nesta categoria para esta área.</p>'
           : '';
 
@@ -5586,11 +5634,13 @@ class SoulLinkApp {
             <button type="button" class="items-filter-btn ${filter === 'all' ? 'active' : ''}" data-items-filter="all">Todos</button>
             <button type="button" class="items-filter-btn ${filter === 'ground' ? 'active' : ''}" data-items-filter="ground">Chão (${groundList.length})</button>
             <button type="button" class="items-filter-btn ${filter === 'hidden' ? 'active' : ''}" data-items-filter="hidden">Ocultos (${hiddenList.length})</button>
+            <button type="button" class="items-filter-btn ${filter === 'npc' ? 'active' : ''}" data-items-filter="npc">NPCs (${npcList.length})</button>
             <button type="button" class="items-filter-btn ${filter === 'shops' ? 'active' : ''}" data-items-filter="shops">Lojas (${shopsList.length})</button>
           </div>
 
           ${groundHtml}
           ${hiddenHtml}
+          ${npcsHtml}
           ${shopsHtml}
           ${emptyMsg}
         </div>
