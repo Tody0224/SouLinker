@@ -1164,4 +1164,105 @@ test('HTTP + WebSocket GBA Link4 2-4P: serves mgba-link4.wasm, zero-ROM guests j
   }
 });
 
+test('WebSocket F5 reconnect race: stale socket close does not mark reconnected host or guest as disconnected', async () => {
+  const roomName = `ws-f5-race-${Date.now()}`;
+  const host1 = await connectWs();
+  const guest1 = await connectWs();
+  let host2 = null;
+  let guest2 = null;
+
+  try {
+    host1.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'f5-host',
+      playerName: 'HostF5',
+      roomId: roomName,
+      console: 'gba',
+      format: 'coop2_story',
+      gameVersion: 'emerald'
+    });
+    const created = await host1.nextMessage((m) => m.type === 'ROOM_STATE');
+    const roomCode = created.room.roomCode;
+
+    guest1.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'f5-guest',
+      playerName: 'GuestF5',
+      roomId: roomCode
+    });
+    await guest1.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+    await host1.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+
+    // 1. Host reloads (F5): host2 joins BEFORE host1 closes
+    host2 = await connectWs();
+    host2.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'f5-host',
+      playerName: 'HostF5',
+      roomId: roomCode
+    });
+    const host2State = await host2.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(host2State.room.players.find((p) => p.id === 'f5-host')?.connected, true);
+    assert.equal(host2State.room.players.find((p) => p.id === 'f5-guest')?.connected, true);
+
+    const guestAfterHostRejoin = await guest1.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(guestAfterHostRejoin.room.players.find((p) => p.id === 'f5-host')?.connected, true);
+    assert.equal(guestAfterHostRejoin.room.players.find((p) => p.id === 'f5-guest')?.connected, true);
+
+    // Now stale host1 closes — must NOT mark f5-host as disconnected or send PARTNER_LEFT
+    host1.close();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Trigger a state check via guest1 PING/JOIN_ROOM or CHAT/MY_ROOMS? Sending HEARTBEAT or CHAT doesn't broadcast ROOM_STATE,
+    // so verify guest2 reconnect next AND verify guest1 did not receive PARTNER_LEFT.
+    let staleDisconnectSeen = false;
+    guest1.onMessage?.(() => {});
+    // 2. Guest reloads (F5): guest2 joins BEFORE guest1 closes
+    guest2 = await connectWs();
+    guest2.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'f5-guest',
+      playerName: 'GuestF5',
+      roomId: roomCode
+    });
+    const guest2State = await guest2.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(guest2State.room.players.find((p) => p.id === 'f5-host')?.connected, true);
+    assert.equal(guest2State.room.players.find((p) => p.id === 'f5-guest')?.connected, true);
+
+    // Verify host2 receives ROOM_STATE (not PARTNER_LEFT) with both players connected
+    const host2AfterGuestRejoin = await host2.nextMessage((m) => {
+      if (m.type === 'PARTNER_LEFT') staleDisconnectSeen = true;
+      return m.type === 'ROOM_STATE';
+    });
+    assert.equal(staleDisconnectSeen, false);
+    assert.equal(host2AfterGuestRejoin.room.players.find((p) => p.id === 'f5-host')?.connected, true);
+    assert.equal(host2AfterGuestRejoin.room.players.find((p) => p.id === 'f5-guest')?.connected, true);
+
+    guest1.close();
+    await new Promise((r) => setTimeout(r, 80));
+
+    // Final check via REST room lookup or another lightweight WS join/query:
+    // Re-send JOIN_ROOM on host2 to read fresh authoritative ROOM_STATE
+    host2.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'f5-host',
+      playerName: 'HostF5',
+      roomId: roomCode
+    });
+    const finalState = await host2.nextMessage((m) => m.type === 'ROOM_STATE');
+    assert.equal(finalState.room.players.find((p) => p.id === 'f5-host')?.connected, true);
+    assert.equal(finalState.room.players.find((p) => p.id === 'f5-guest')?.connected, true);
+  } finally {
+    host1.close();
+    guest1.close();
+    host2?.close();
+    guest2?.close();
+  }
+});
+
 

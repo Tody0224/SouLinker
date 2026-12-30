@@ -1132,7 +1132,8 @@ wss.on('connection', (ws) => {
 
       let player = room.players.find((p) => p.id === playerId);
       if (player) {
-        const isFreshSocket = player.ws !== ws;
+        const oldWs = player.ws;
+        const isFreshSocket = oldWs !== ws;
         player.name = playerName;
         player.connected = true;
         player.ws = ws;
@@ -1141,6 +1142,13 @@ wss.on('connection', (ws) => {
           player.romHash = null;
           player.romTitle = null;
           player.pose = null;
+          if (oldWs && oldWs.readyState <= 1) {
+            try {
+              oldWs.close(4001, 'Replaced by new connection');
+            } catch {
+              // ignore
+            }
+          }
         }
       } else {
         const isCoop = isCoopRoom(room);
@@ -2734,6 +2742,9 @@ wss.on('connection', (ws) => {
       if (!rooms.has(currentRoom.id)) {
         currentRoom = null;
         currentPlayer = null;
+        return;
+      }
+      if (currentPlayer.ws !== ws) {
         return;
       }
       currentPlayer.connected = false;

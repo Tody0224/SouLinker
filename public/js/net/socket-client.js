@@ -4,9 +4,17 @@ export class SoulLinkSocketClient {
     this.ws = null;
     this.connected = false;
     this.lastJoinPayload = null;
+    this._reconnectTimer = null;
   }
 
   connect() {
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
+      return;
+    }
     const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
     const url = `${protocol}//${window.location.host}`;
     this.ws = new WebSocket(url);
@@ -110,7 +118,12 @@ export class SoulLinkSocketClient {
     this.ws.onclose = () => {
       this.connected = false;
       if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(false);
-      setTimeout(() => this.connect(), 2500);
+      if (!this._reconnectTimer) {
+        this._reconnectTimer = setTimeout(() => {
+          this._reconnectTimer = null;
+          this.connect();
+        }, 2500);
+      }
     };
   }
 
