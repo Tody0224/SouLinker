@@ -450,6 +450,7 @@ class SoulLinkApp {
       onStatusChange: ({ detected }) => {
         if (detected) {
           this.syncCoopOverlayVisibility();
+          this.renderRightPanel();
           this.showToast('FireRed Co-op (SLNET) detectado! Sincronia nativa PokeMMO ativa.', 'info');
         }
       }
@@ -2328,7 +2329,6 @@ class SoulLinkApp {
       }
     }
 
-    const isQuetzal = Boolean(this.romCatalog?.header?.isQuetzal || info.randomizerResult?.isQuetzal);
     if (info.randomizerResult?.applied) {
       if (sourceCaption) {
         sourceCaption.textContent = `Randomizer · ${info.randomizerResult.seed}`;
@@ -2347,16 +2347,11 @@ class SoulLinkApp {
         `Randomizer ativo — ${gbaParts.join(', ')} alterados${missingNote}.`,
         missingParts.length ? 'warning' : 'info'
       );
-    } else if (isQuetzal) {
-      const maxRoom = this.room?.formatMeta?.maxPlayers || 2;
+    } else if (info.fireRedCoopPatched) {
       if (sourceCaption) {
-        sourceCaption.textContent = maxRoom > 2 ? `Cabo Link · Sala ${maxRoom}P` : 'Cabo Link · 2P';
+        sourceCaption.textContent = 'FireRed Co-op · SLNET';
         sourceCaption.classList.remove('hidden');
       }
-      this.showToast(
-        'Pokémon Quetzal detectado — use o painel Cabo Link para conectar.',
-        'info'
-      );
     } else if (this.room?.randomizer?.enabled && info.randomizerResult && !info.randomizerResult.applied) {
       if (sourceCaption) {
         sourceCaption.textContent = '';
@@ -2376,31 +2371,6 @@ class SoulLinkApp {
       romHash: info.romHash,
       romTitle
     });
-
-    // Em salas Co-op GBA com Pokémon Quetzal, já arma a conexão ao carregar a ROM
-    // para que, assim que os dois carregarem o arquivo, o jogo já inicie linkado.
-    if (
-      isQuetzal &&
-      this.isRoomCoop() &&
-      !this.isNdsMode() &&
-      this.socket?.connected &&
-      this.bridge.isLinkCableSupported() &&
-      !this.bridge.linkCableActive
-    ) {
-      const lc = this.getRoomLinkCable();
-      const maxRoom = this.room?.formatMeta?.maxPlayers || 2;
-      const connectedCount = (this.room?.players || []).filter((p) => p.connected).length;
-      if (!lc?.active && (maxRoom <= 2 || connectedCount <= 2)) {
-        const partnerReady = Array.isArray(lc?.readyPlayerIds) && lc.readyPlayerIds.some((id) => id !== this.playerId);
-        this._sendLinkCableReady({ silent: true });
-        this.showToast(
-          partnerReady
-            ? 'Parceiro encontrado — iniciando já conectado no Cabo Link!'
-            : 'Quetzal carregado! Assim que seu parceiro carregar a mesma ROM, vocês já iniciam conectados.',
-          'info'
-        );
-      }
-    }
 
     this.syncStoryCoopMode();
     this.renderRouteMonitor();
@@ -2670,26 +2640,18 @@ class SoulLinkApp {
       ndsBtn?.classList.remove('hidden');
     }
 
-    const isGbaCoopGuest = this.isRoomCoop() && !this.isNdsMode() && Boolean(this.getMe()) && !this.getMe()?.isHost;
-
     if (gbaTitle) {
-      gbaTitle.textContent = isGbaCoopGuest
-        ? 'Cabo Link 2–4P · Sem precisar de ROM'
-        : this.isRoomCoop()
-          ? 'Co-op GBA · Pokémon Quetzal (.gba)'
-          : 'Carregar ROM de Pokémon (.gba)';
+      gbaTitle.textContent = this.isRoomCoop()
+        ? 'FireRed Co-op · SLNET (.gba)'
+        : 'Carregar ROM de Pokémon (.gba)';
     }
     if (gbaDesc) {
-      gbaDesc.textContent = isGbaCoopGuest
-        ? `Clique em "Ficar Pronto" no painel Cabo Link ao lado para jogar direto na tela transmitida por ${hostName} — ou carregue sua própria ROM para jogar solo.`
-        : this.isRoomCoop()
-          ? 'Carregue a ROM do Pokémon Quetzal (.gba). Apenas você (Host) precisa da ROM para conectar até 4 jogadores pelo Cabo Link.'
-          : 'Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.';
+      gbaDesc.textContent = this.isRoomCoop()
+        ? 'Cada jogador carrega sua ROM Pokémon FireRed (USA) v1.0 (.gba) — o patch PokeMMO + 2v2 (3+3) é aplicado automaticamente no navegador (1 emulador por pessoa).'
+        : 'Escolha seu arquivo .gba para jogar e acompanhar as rotas com sua dupla.';
     }
     gbaBtn?.classList.remove('hidden');
-    if (this.isLink4Active()) {
-      gbaOverlay?.classList.add('hidden');
-    } else if (!this.isNdsMode() && !this.romLoaded) {
+    if (!this.isNdsMode() && !this.romLoaded) {
       gbaOverlay?.classList.remove('hidden');
     }
   }
@@ -5040,103 +5002,38 @@ class SoulLinkApp {
         const sc = this.room.storyCoop || {};
 
         if (!this.isNdsMode()) {
-          const l4 = this.getRoomLink4() || {};
           const playersList = this.room.players || [];
-          const maxRoomPlayers = Math.max(2, Math.min(4, l4.maxPlayers || this.room.formatMeta?.maxPlayers || 2));
-          const isHost = Boolean(me?.isHost);
-          const readyIds = Array.isArray(l4.readyPlayerIds) ? l4.readyPlayerIds : [];
-          const activeSlots = Array.isArray(l4.slots) ? l4.slots : [];
-          const link4Active = Boolean(this.isLink4Active() || l4.active);
-          const iAmInLink4 = Boolean(
-            this.link4Host?.active ||
-              this.link4Guest?.active ||
-              (l4.active && activeSlots.some((s) => s.playerId === this.playerId))
-          );
-          const iAmReady = readyIds.includes(this.playerId);
           const connectedOthers = playersList.filter((p) => p.id !== this.playerId && p.connected);
-          const readyGuestsCount = connectedOthers.filter((p) => readyIds.includes(p.id)).length;
-          const hostStatuses = this.link4Host?.active ? this.link4Host.getSlotsStatus() : [];
+          const slnetDetected = Boolean(this.slNetBridge?.detected);
+          const slnetOnline = Boolean(slnetDetected && connectedOthers.length > 0 && this.socket?.connected);
 
-          const mySlotEntry = activeSlots.find((s) => s.playerId === this.playerId);
-          const mySlot = this.link4Host?.active
-            ? 1
-            : this.link4Guest?.active
-              ? this.link4Guest.yourSlot
-              : mySlotEntry?.slot || (isHost ? 1 : 2);
-
-          const storedGuestSave = !isHost && this.room?.id
-            ? loadGuestSaveFromStorage(this.room.id, l4.romTitle || '')
-            : null;
-          const guestHasExportableSave = Boolean(this.link4Guest?.lastSaveBase64 || storedGuestSave?.saveBase64);
-
-          let statusLabel = isHost ? 'Carregue a ROM' : 'Sem ROM (OK)';
+          let statusLabel = 'Carregue FireRed 1.0';
           let statusWaiting = true;
-          if (iAmInLink4) {
-            const transportText = this.link4Host?.active
-              ? `${this.link4Host.playerCount}P Ativo`
-              : this.link4Guest?.transport === 'webrtc'
-                ? `P${mySlot} · P2P`
-                : `P${mySlot} · WS`;
-            statusLabel = transportText;
+          if (slnetOnline) {
+            statusLabel = 'SLNET · 60 FPS';
             statusWaiting = false;
-          } else if (link4Active && !iAmInLink4) {
-            statusLabel = `Em jogo (${activeSlots.length}/${maxRoomPlayers})`;
+          } else if (slnetDetected) {
+            statusLabel = 'Aguardando parceiro';
             statusWaiting = true;
-          } else if (isHost) {
-            if (!this.romLoaded) {
-              statusLabel = 'Carregue a ROM';
-              statusWaiting = true;
-            } else if (connectedOthers.length === 0) {
-              statusLabel = 'Aguardando amigos';
-              statusWaiting = true;
-            } else if (readyGuestsCount > 0) {
-              statusLabel = `${readyGuestsCount + 1}/${maxRoomPlayers} prontos`;
-              statusWaiting = false;
-            } else {
-              statusLabel = `${connectedOthers.length + 1} na sala`;
-              statusWaiting = false;
-            }
-          } else if (iAmReady) {
-            statusLabel = 'Pronto';
-            statusWaiting = false;
-          } else {
-            statusLabel = 'Livre';
+          } else if (this.romLoaded) {
+            statusLabel = 'ROM sem SLNET';
             statusWaiting = true;
           }
 
           const playersRows = playersList
             .map((p) => {
               const isMeRow = p.id === this.playerId;
-              const slotInfo = activeSlots.find((s) => s.playerId === p.id);
-              const hostSlotLive = hostStatuses.find((s) => s.playerId === p.id);
-              const isReadyRow = readyIds.includes(p.id);
               const hasRom = isMeRow ? this.romLoaded : Boolean(p.connected && p.romHash);
-
               let stateText = 'Desconectado';
               if (p.connected || isMeRow) {
-                if (slotInfo) {
-                  const tr =
-                    hostSlotLive?.transport === 'webrtc'
-                      ? 'P2P'
-                      : hostSlotLive?.transport === 'ws'
-                        ? 'WS'
-                        : isMeRow && this.link4Guest?.active
-                          ? this.link4Guest.transport === 'webrtc'
-                            ? 'P2P'
-                            : 'WS'
-                          : slotInfo.isHost
-                            ? 'Host'
-                            : 'Conectado';
-                  stateText = `P${slotInfo.slot} · ${tr}`;
-                } else if (p.isHost) {
-                  stateText = hasRom ? 'Host · ROM pronta' : 'Host · Sem ROM';
-                } else if (isReadyRow) {
-                  stateText = 'Pronto';
+                if (isMeRow && slnetDetected) {
+                  stateText = `${p.isHost ? 'P1' : 'P2'} · SLNET ativo`;
+                } else if (hasRom) {
+                  stateText = `${p.isHost ? 'P1' : 'P2'} · ROM carregada`;
                 } else {
-                  stateText = 'Online (sem ROM OK)';
+                  stateText = `${p.isHost ? 'P1' : 'P2'} · Sem ROM`;
                 }
               }
-
               return `
                 <div class="story-coop-meta-row">
                   <span>${escapeHtml(p.name)}${isMeRow ? ' (você)' : ''}</span>
@@ -5146,77 +5043,19 @@ class SoulLinkApp {
             })
             .join('');
 
-          let actionsHtml = '';
-          if (iAmInLink4) {
-            if (isHost) {
-              actionsHtml = `
-                <div class="story-coop-actions-row">
-                  <button type="button" class="btn-xs" data-link4-sync-saves="1">Sincronizar Saves</button>
-                  <button type="button" class="story-coop-arm-btn in-battle" data-link4-stop="1">Encerrar Cabo Link</button>
-                </div>
-              `;
-            } else {
-              actionsHtml = `
-                <div class="story-coop-actions-row">
-                  ${
-                    guestHasExportableSave
-                      ? '<button type="button" class="btn-xs" data-link4-export-save="1">Baixar .sav</button>'
-                      : ''
-                  }
-                  <button type="button" class="story-coop-arm-btn in-battle" data-link4-stop="1">Sair do Cabo Link</button>
-                </div>
-              `;
-            }
-          } else if (isHost) {
-            const targetCount = Math.min(maxRoomPlayers, (readyGuestsCount > 0 ? readyGuestsCount : connectedOthers.length) + 1);
-            const canStart = this.romLoaded && connectedOthers.length >= 1 && !link4Active;
-            const label = !this.romLoaded
-              ? 'Carregue a ROM (.gba) primeiro'
-              : connectedOthers.length < 1
-                ? 'Aguardando amigos na sala...'
-                : `Iniciar Cabo Link (${targetCount}P)`;
-            actionsHtml = `
-              <button
-                type="button"
-                class="story-coop-arm-btn"
-                data-link4-start="1"
-                ${canStart ? '' : 'disabled'}
-              >${escapeHtml(label)}</button>
-            `;
-          } else {
-            const guestLabel = link4Active
-              ? `Sessão em andamento (${activeSlots.length}/${maxRoomPlayers})`
-              : iAmReady
-                ? 'Cancelar Espera'
-                : 'Ficar Pronto (sem precisar de ROM)';
-            actionsHtml = `
-              <button
-                type="button"
-                class="story-coop-arm-btn ${iAmReady ? 'is-ready' : ''}"
-                data-link4-ready="1"
-                ${link4Active ? 'disabled' : ''}
-              >${escapeHtml(guestLabel)}</button>
-              ${
-                guestHasExportableSave
-                  ? '<button type="button" class="btn-xs" data-link4-export-save="1" style="margin-top:6px; width:100%;">Baixar meu último .sav sincronizado</button>'
-                  : ''
-              }
-            `;
-          }
-
           return `
-            <section class="story-coop-card" data-testid="link-cable-panel">
+            <section class="story-coop-card" data-testid="slnet-coop-panel">
               <div class="story-coop-head">
-                <span class="story-coop-title">Cabo Link · Quetzal (${maxRoomPlayers}P)</span>
+                <span class="story-coop-title">FireRed Co-op · SLNET</span>
                 <span class="story-coop-live-tag ${statusWaiting ? 'is-waiting' : ''}">${escapeHtml(statusLabel)}</span>
               </div>
               ${playersRows}
-              ${actionsHtml}
-              <p class="story-coop-hint">${
-                isHost
-                  ? 'Apenas você (Host) carrega a ROM. Seu navegador roda até 4 GBAs ligados pelo Cabo Link e transmite vídeo + áudio isolado para cada amigo. No jogo, abra <strong>Start → Co-op</strong>.'
-                  : 'Você <strong>não precisa de ROM</strong> nem rodar emulador: recebe sua tela e áudio exclusivos em tempo real e seu <strong>.sav</strong> é salvo automaticamente.'
-              }</p>
+              <p class="story-coop-hint">
+                Cada jogador carrega <strong>Pokémon FireRed (USA) v1.0 (.gba)</strong> (patch <code>.bps</code> automático).<br/>
+                • <strong>Mapa:</strong> seu amigo anda com você em tempo real.<br/>
+                • <strong>Treinadores:</strong> menu de espera (<strong>A</strong> sozinho · <strong>B</strong> cancelar · amigo entra em <strong>2v2 3+3</strong>).<br/>
+                • <strong>Selvagens em Dupla:</strong> ative em <strong>Start → Options → WILD CO-OP</strong>.
+              </p>
             </section>
           `;
         }

@@ -412,7 +412,10 @@ test('UI contract: DS manual route/badge buttons are completely removed and Stor
   assert.equal(appSrc.includes('isGbaLinkHost'), false, 'Streaming de tela GBA (isGbaLinkHost) deve estar removido');
   assert.equal(appSrc.includes('isGbaLinkGuest'), false, 'Streaming de tela GBA (isGbaLinkGuest) deve estar removido');
   assert.equal(appSrc.includes('data-link-player'), false, 'Botões Tela P1/Tela P2 devem estar removidos');
-  assert.ok(appSrc.includes('Cabo Link · Quetzal'));
+  assert.equal(appSrc.includes('Cabo Link · Quetzal'), false, 'Painel antigo Cabo Link Quetzal deve estar removido');
+  assert.ok(appSrc.includes('FireRed Co-op · SLNET'));
+  assert.ok(appSrc.includes('SouLinkerNetBridge'));
+  assert.ok(appSrc.includes('applyBpsPatch'));
   assert.ok(appSrc.includes('LinkCableSyncController'));
   assert.ok(appSrc.includes('LINK_CABLE_READY'));
   assert.ok(appSrc.includes('LINK_INPUT'));
