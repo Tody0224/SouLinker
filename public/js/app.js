@@ -130,7 +130,7 @@ class SoulLinkApp {
     this.sessionAuditTracker = new SessionAuditTracker();
     this._sessionAuditLog = [];
     this._pendingAuditJoinMode = 'rejoin';
-    this.routeFilter = 'ALL';
+    this.routeFilter = 'CURRENT';
     this.routeSearch = '';
     this.expandAllRoutes = false;
     this.currentRouteId = null;
@@ -762,14 +762,8 @@ class SoulLinkApp {
 
     const searchInput = document.getElementById('route-search');
     if (searchInput) {
-      searchInput.placeholder = isNds
-        ? 'Filtrar rota de Unova (ex: Route 1, Nuvema)...'
-        : 'Filtrar rota (ex: Route 101, Petalburg)...';
-    }
-
-    const expandBtn = document.getElementById('toggle-expand-routes-btn');
-    if (expandBtn) {
-      expandBtn.classList.toggle('hidden', isNds);
+      searchInput.placeholder = 'Buscar rota...';
+      searchInput.classList.toggle('hidden', this.routeFilter !== 'ALL');
     }
 
     const statusPill = document.getElementById('rom-status-pill');
@@ -2152,7 +2146,8 @@ class SoulLinkApp {
       });
     });
 
-    document.getElementById('route-search').addEventListener('input', (e) => {
+    const routeSearchInput = document.getElementById('route-search');
+    routeSearchInput?.addEventListener('input', (e) => {
       this.routeSearch = e.target.value.toLowerCase();
       this.renderRouteMonitor();
     });
@@ -2161,7 +2156,15 @@ class SoulLinkApp {
       btn.addEventListener('click', () => {
         document.querySelectorAll('[data-route-filter]').forEach((b) => b.classList.remove('active'));
         btn.classList.add('active');
-        this.routeFilter = btn.dataset.routeFilter;
+        this.routeFilter = btn.dataset.routeFilter || 'CURRENT';
+        if (routeSearchInput) {
+          const showSearch = this.routeFilter === 'ALL';
+          routeSearchInput.classList.toggle('hidden', !showSearch);
+          if (!showSearch) {
+            routeSearchInput.value = '';
+            this.routeSearch = '';
+          }
+        }
         this.renderRouteMonitor();
       });
     });
@@ -4893,12 +4896,12 @@ class SoulLinkApp {
       if (status === 'LINKED' || status === 'PARTIAL') linkedCount++;
       if (status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED' || status === 'FAILED') deadCount++;
 
-      if (this.routeSearch && !route.name.toLowerCase().includes(this.routeSearch)) {
+      if (this.routeFilter === 'ALL' && this.routeSearch && !route.name.toLowerCase().includes(this.routeSearch)) {
         return false;
       }
-      if (this.routeFilter === 'AVAILABLE') return status === 'AVAILABLE';
-      if (this.routeFilter === 'LINKED') return status === 'LINKED' || status === 'PARTIAL';
-      if (this.routeFilter === 'DEAD') return status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED' || status === 'FAILED';
+      if (this.routeFilter === 'DEAD') {
+        return status === 'DEAD_PENDING_RELEASE' || status === 'RELEASED' || status === 'FAILED';
+      }
       return true;
     });
 
@@ -4907,14 +4910,10 @@ class SoulLinkApp {
       `${summaryPrefix}${availableCount} livres · ${linkedCount} ativas · ${deadCount} mortas`;
 
     let listToRender;
-    if (this.expandAllRoutes || this.routeSearch || this.routeFilter !== 'ALL') {
-      listToRender = filtered;
+    if (this.routeFilter === 'CURRENT') {
+      listToRender = currentRouteObj ? [currentRouteObj] : [];
     } else {
-      const recordedRoutes = allRoutes.filter((r) => {
-        const rec = teamRoutes[r.id];
-        return r.id !== currentRouteObj.id && rec && rec.linkStatus !== 'AVAILABLE';
-      });
-      listToRender = [currentRouteObj, ...recordedRoutes];
+      listToRender = filtered;
     }
 
     container.innerHTML = listToRender
@@ -4950,7 +4949,7 @@ class SoulLinkApp {
             ? `<div class="synced-nick-row">Apelido sincronizado: <strong>${escapeHtml(record.syncedNickname)}</strong></div>`
             : '';
 
-        const isCurrent = !this.expandAllRoutes && route.id === currentRouteObj.id;
+        const isCurrent = this.routeFilter === 'CURRENT' && route.id === currentRouteObj?.id;
         const encountersHtml = isNds
           ? this.renderDsRouteEncountersStrip(route, record, me)
           : this.renderRouteEncountersSection(route, record, me);
@@ -4985,7 +4984,11 @@ class SoulLinkApp {
     });
 
     if (listToRender.length === 0) {
-      container.innerHTML = `<div class="muted" style="text-align:center; padding:22px 12px;">Nenhuma rota corresponde a esse filtro.</div>`;
+      const emptyMsg =
+        this.routeFilter === 'DEAD'
+          ? 'Nenhuma rota morta ainda.'
+          : 'Nenhuma rota encontrada.';
+      container.innerHTML = `<div class="muted" style="text-align:center; padding:22px 12px;">${emptyMsg}</div>`;
     }
   }
 

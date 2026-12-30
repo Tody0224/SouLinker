@@ -76,9 +76,8 @@
     <aside class="sidebar sidebar-left" aria-label="Monitor de Rotas">
       <div id="routes-panel-header" class="panel-header hidden">
         <div class="panel-header-top">
-          <h3>Rotas &amp; Encontros</h3>
+          <h3>Encontros</h3>
           <div class="panel-header-actions">
-            <span id="rom-source-caption" class="source-caption hidden"></span>
             <button id="close-left-drawer-btn" class="icon-btn mobile-drawer-close" type="button" aria-label="Fechar rotas">✕</button>
           </div>
         </div>
@@ -86,14 +85,12 @@
       </div>
 
       <div id="routes-panel-controls" class="route-controls hidden">
-        <input id="route-search" type="search" placeholder="Filtrar rota (ex: Route 101, Petalburg)..." aria-label="Filtrar rota" />
-        <div class="filter-tabs" role="tablist" aria-label="Filtro de status das rotas">
-          <button class="filter-btn active" type="button" data-route-filter="ALL">Todas</button>
-          <button class="filter-btn" type="button" data-route-filter="AVAILABLE">Livres</button>
-          <button class="filter-btn" type="button" data-route-filter="LINKED">Ativas</button>
+        <div class="filter-tabs" role="tablist" aria-label="Filtro de rotas">
+          <button class="filter-btn active" type="button" data-route-filter="CURRENT">Rota Atual</button>
+          <button class="filter-btn" type="button" data-route-filter="ALL">Todas</button>
           <button class="filter-btn" type="button" data-route-filter="DEAD">Mortas</button>
         </div>
-        <button id="toggle-expand-routes-btn" class="btn-ghost full-width" type="button">Ver Todas as Rotas</button>
+        <input id="route-search" class="hidden" type="search" placeholder="Buscar rota..." aria-label="Buscar rota" />
       </div>
 
       <div id="routes-list" class="scroll-area hidden"></div>
