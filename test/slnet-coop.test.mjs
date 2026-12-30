@@ -263,6 +263,16 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   assert.equal(mon.isFlagSet(1189, fb), true);
   assert.equal(mon.isFlagSet(462, fb), false);
 
+  // Oak's Lab starter Poké Balls & other non-item Poké Balls must NOT appear as ground items
+  const pallet = getFireRedLocationItems(3, 0);
+  assert.equal(pallet.sectionName, 'Pallet Town');
+  assert.equal(pallet.ground.length, 0, 'Pallet Town / Oak Lab não deve listar as Poké Balls dos iniciais como itens de chão');
+
+  // Rocket Hideout B4F key items (Silph Scope, Lift Key) must remain cleanly named
+  const hideout = getFireRedLocationItems(1, 45);
+  assert.ok(hideout.ground.some((i) => i.item === 'Silph Scope'), 'Silph Scope deve permanecer nos itens do Rocket Hideout');
+  assert.ok(hideout.ground.some((i) => i.item === 'Lift Key'), 'Lift Key deve permanecer nos itens do Rocket Hideout');
+
   // UI contract
   const html = fs.readFileSync(path.resolve('public/index.html'), 'utf8');
   const appJs = fs.readFileSync(path.resolve('public/js/app.js'), 'utf8');
@@ -270,6 +280,7 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   assert.ok(html.includes('data-right-tab="stats"'));
   assert.ok(appJs.includes('firered-items-panel'));
   assert.ok(appJs.includes('items-radar'));
+  assert.ok(appJs.includes('facingAngle') && appJs.includes('prevFacing !== pose.facing'));
   assert.ok(appJs.includes('eviv-stats-panel'));
 });
 

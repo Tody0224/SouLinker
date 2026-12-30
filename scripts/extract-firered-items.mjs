@@ -231,12 +231,19 @@ mapGroups.group_order.forEach((groupName, groupIdx) => {
       };
     }
 
+    const SPECIAL_GROUND_ITEMS = {
+      RocketHideout_B4F_EventScript_SilphScope: 'ITEM_SILPH_SCOPE',
+      RocketHideout_B4F_EventScript_LiftKey: 'ITEM_LIFT_KEY'
+    };
+
     for (const obj of data.object_events || []) {
       if (obj.graphics_id !== 'OBJ_EVENT_GFX_ITEM_BALL') continue;
       const itemInfoFromScript = scriptToItem.get(obj.script);
-      const itemName = itemInfoFromScript
-        ? resolveItemName(itemInfoFromScript.itemConst)
-        : humanizeMapName(String(obj.script || '').replace(/^.*_EventScript_Item/, ''));
+      const specialItemConst = SPECIAL_GROUND_ITEMS[obj.script];
+      // Skip non-item Poké Balls (Oak's 3 starter balls, Fighting Dojo Hitmon balls, Eevee gift ball, Power Plant Electrodes)
+      if (!itemInfoFromScript && !specialItemConst) continue;
+      const itemConst = itemInfoFromScript ? itemInfoFromScript.itemConst : specialItemConst;
+      const itemName = resolveItemName(itemConst);
       const qty = itemInfoFromScript?.qty || 1;
       const flagId = flagValues.get(obj.flag) ?? null;
       sections[sec].ground.push({

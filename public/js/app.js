@@ -2488,6 +2488,7 @@ class SoulLinkApp {
     const prevMapNum = this.localPose?.mapNum;
     const prevX = this.localPose?.x;
     const prevY = this.localPose?.y;
+    const prevFacing = this.localPose?.facing;
     const prevInBattle = this.localPose?.inBattle;
 
     this.localPose = pose;
@@ -2510,7 +2511,11 @@ class SoulLinkApp {
       this.renderRightPanel();
     } else if (
       itemsTabActive &&
-      (prevMapGroup !== pose.mapGroup || prevMapNum !== pose.mapNum || prevX !== pose.x || prevY !== pose.y)
+      (prevMapGroup !== pose.mapGroup ||
+        prevMapNum !== pose.mapNum ||
+        prevX !== pose.x ||
+        prevY !== pose.y ||
+        prevFacing !== pose.facing)
     ) {
       this.renderRightPanel();
     }
@@ -5443,6 +5448,9 @@ class SoulLinkApp {
           })
           .join('');
 
+        const facingAngle =
+          pose.facing === 'right' ? 90 : pose.facing === 'down' ? 180 : pose.facing === 'left' ? 270 : 0;
+
         radarHtml = `
           <div class="items-radar-card" data-testid="items-radar">
             <div class="items-radar-head">
@@ -5455,7 +5463,10 @@ class SoulLinkApp {
               <circle cx="${cx}" cy="${cy}" r="28" fill="none" stroke="rgba(52,211,153,0.14)" />
               <circle cx="${cx}" cy="${cy}" r="54" fill="none" stroke="rgba(52,211,153,0.10)" />
               ${dotsSvg}
-              <polygon points="${cx},${cy - 5} ${cx + 4},${cy + 4} ${cx - 4},${cy + 4}" fill="#34d399" stroke="#052e16" stroke-width="1" />
+              <g transform="rotate(${facingAngle} ${cx} ${cy})" data-facing="${escapeHtml(pose.facing || 'down')}">
+                <path d="M ${cx} ${cy} L ${cx - 12} ${cy - 24} A 26 26 0 0 1 ${cx + 12} ${cy - 24} Z" fill="rgba(52,211,153,0.18)" />
+                <polygon points="${cx},${cy - 6} ${cx + 4.5},${cy + 4.5} ${cx},${cy + 2} ${cx - 4.5},${cy + 4.5}" fill="#34d399" stroke="#052e16" stroke-width="1" />
+              </g>
             </svg>
             <div class="items-radar-legend">
               <span><i class="items-radar-dot" style="background:#34d399"></i>Você</span>
