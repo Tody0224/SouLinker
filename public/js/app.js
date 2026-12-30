@@ -3586,6 +3586,8 @@ class SoulLinkApp {
       this.monitor.setGameVersion(effectiveMemVersion);
       this.coopOverlay.setGameVersion(effectiveMemVersion === 'firered_slnet' ? 'firered' : effectiveMemVersion);
     }
+    const slNetInBattle = Boolean(this.slNetBridge?.isInCoopBattle());
+    this.monitor.setSlNetCoopBattleActive(slNetInBattle);
     const routeNameMap = this.getRouteNameMap(this.getActiveGameVersion());
 
     const state = this.monitor.tick(this.room.rules, {
@@ -3654,9 +3656,15 @@ class SoulLinkApp {
 
       if (this.bridge.mode === 'WASM') {
         this.cachedBadges = this.monitor.readBadgeCount();
-        const ownParty = this.monitor.injectedPartnerPids?.size
-          ? state.party.filter((m) => !this.monitor.injectedPartnerPids.has(m.pid))
-          : state.party;
+        const ownParty = state.party.filter((m) => {
+          if (this.monitor.injectedPartnerPids?.size && this.monitor.injectedPartnerPids.has(m.pid)) {
+            return false;
+          }
+          if (slNetInBattle && !this.monitor.knownPids.has(m.pid)) {
+            return false;
+          }
+          return true;
+        });
         this._localPartyDetailed = ownParty;
         this.syncPartyIfChanged(ownParty);
         if (this.activeRightTab === 'stats') {

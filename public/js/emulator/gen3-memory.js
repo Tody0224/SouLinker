@@ -158,6 +158,7 @@ export class Gen3MemoryMonitor {
     this._lastPoseCoords = null;
     this._lastAuditRouteId = null;
     this.injectedPartnerPids = new Set();
+    this.slNetCoopBattleActive = false;
     this.appliedInitialSetDefault = false;
     this.isRomHack = false;
     this.isQuetzal = false;
@@ -184,6 +185,10 @@ export class Gen3MemoryMonitor {
     this.injectedPartnerPids = new Set(Array.from(pids || []).map((p) => (Number(p) || 0) >>> 0).filter(Boolean));
   }
 
+  setSlNetCoopBattleActive(active) {
+    this.slNetCoopBattleActive = Boolean(active);
+  }
+
   resetTracking() {
     this.knownPids.clear();
     this.lastBattleState = false;
@@ -192,6 +197,7 @@ export class Gen3MemoryMonitor {
     this.lastPartyHpSnapshot = [];
     this.pendingReleasePids.clear();
     this.injectedPartnerPids.clear();
+    this.slNetCoopBattleActive = false;
     this._lastPoseCoords = null;
     this._lastAuditRouteId = null;
     this.appliedInitialSetDefault = false;
@@ -1302,12 +1308,23 @@ export class Gen3MemoryMonitor {
       return { inBattle: false, isDoubleBattle: false, party: [], currentRouteId };
     }
 
+    const localTidForSlNet = this.slNetCoopBattleActive && this.knownPids.size === 0
+      ? this.readPlayerTrainerId()
+      : 0;
+    const isPartnerMergedMon = (mon) => {
+      if (this.injectedPartnerPids.has(mon.pid)) return true;
+      if (!this.slNetCoopBattleActive) return false;
+      if (this.knownPids.size > 0) return !this.knownPids.has(mon.pid);
+      return localTidForSlNet !== 0 && mon.otId !== localTidForSlNet;
+    };
+    const auditedParty = this.slNetCoopBattleActive ? party.filter((m) => !isPartnerMergedMon(m)) : party;
+
     if (activeRules.noItemsInBattle) {
-      this.auditBattleItems(party, inBattle, callbacks.onViolation, { currentRouteId });
+      this.auditBattleItems(auditedParty, inBattle, callbacks.onViolation, { currentRouteId });
     } else {
       this.lastBattleState = inBattle;
       this._lastAuditRouteId = currentRouteId;
-      this.lastPartyHpSnapshot = party.map((m) => ({
+      this.lastPartyHpSnapshot = auditedParty.map((m) => ({
         pid: m.pid,
         hp: m.hp,
         maxHp: m.maxHp || 0,
@@ -1339,8 +1356,8 @@ export class Gen3MemoryMonitor {
     const activePids = new Set();
 
     for (const mon of party) {
-      // Ignora Pokémon temporários do parceiro injetados para Batalha em Dupla Co-op
-      if (this.injectedPartnerPids.has(mon.pid)) {
+      // Ignora Pokémon temporários do parceiro injetados ou mesclados no SLNET Co-op 2v2
+      if (isPartnerMergedMon(mon)) {
         continue;
       }
       activePids.add(mon.pid);

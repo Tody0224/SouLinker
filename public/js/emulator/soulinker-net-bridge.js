@@ -123,6 +123,8 @@ export class SouLinkerNetBridge {
     this._pendingRxQueue = [];
     this._lastPartnerPoseBytes = null;
     this._scanCooldown = 0;
+    this.localState = 0;
+    this.localTrainerId = 0;
   }
 
   reset() {
@@ -133,6 +135,12 @@ export class SouLinkerNetBridge {
     this._pendingRxQueue.length = 0;
     this._lastPartnerPoseBytes = null;
     this._scanCooldown = 0;
+    this.localState = 0;
+    this.localTrainerId = 0;
+  }
+
+  isInCoopBattle() {
+    return Boolean(this.detected && this.localState === 2);
   }
 
   setLinkState({ connected, localSlot, partnerOnline, rttMs, flags } = {}) {
@@ -300,6 +308,8 @@ export class SouLinkerNetBridge {
 
     const poseBytes = this.bridge.readBytes(this.mailboxAddr + SLNET_OFF.LOCAL_POSE, 16);
     if (poseBytes && poseBytes.length === 16) {
+      this.localState = poseBytes[9];
+      this.localTrainerId = poseBytes[10] | (poseBytes[11] << 8);
       const seq = poseBytes[12] | (poseBytes[13] << 8);
       if (seq !== this._lastLocalSeq && nowMs - this._lastPoseSentAt >= this._poseThrottleMs) {
         this._lastLocalSeq = seq;

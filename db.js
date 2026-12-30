@@ -30,17 +30,26 @@ function createRepository(options = {}) {
   let localRoomsCache = null;
 
   if (mode === 'postgres') {
-    pool = options.pool || new Pool({
-      connectionString,
-      ssl: { rejectUnauthorized: false },
-      max: Math.max(1, Math.min(20, DEFAULT_POOL_MAX)),
-      idleTimeoutMillis: 20000,
-      connectionTimeoutMillis: 8000,
-      statement_timeout: 10000,
-      allowExitOnIdle: true
-    });
+    try {
+      pool = options.pool || new Pool({
+        connectionString,
+        ssl: { rejectUnauthorized: false },
+        max: Math.max(1, Math.min(20, DEFAULT_POOL_MAX)),
+        idleTimeoutMillis: 20000,
+        connectionTimeoutMillis: 8000,
+        statement_timeout: 10000,
+        allowExitOnIdle: true
+      });
+    } catch (err) {
+      console.warn('[DB] PostgreSQL não conectado — usando mock em memória:', err?.message || err);
+      pool = {
+        query: async () => ({ rows: [], rowCount: 0 }),
+        connect: async () => ({ query: async () => ({ rows: [], rowCount: 0 }), release: () => {} }),
+        end: async () => {}
+      };
+    }
 
-    if (typeof pool.on === 'function') {
+    if (pool && typeof pool.on === 'function') {
       pool.on('error', (err) => {
         console.warn('[DB Pool] Erro em conexão ociosa do PostgreSQL:', err?.message || err);
       });
