@@ -42,6 +42,7 @@ import {
   mergeStoryProgressFlags
 } from './emulator/gen3-coop-battle.js';
 import { SoulLinkSocketClient } from './net/socket-client.js';
+import { SessionAuditTracker } from './utils/session-audit.js';
 
 const COOP_FORMATS = new Set(['coop2_story', 'coop2', 'coop3', 'coop4']);
 const STORAGE_NDS_LAYOUT_KEY = 'sl_nds_layout_v1';
@@ -126,6 +127,9 @@ class SoulLinkApp {
 
     this.room = null;
     this.lastRoomId = null;
+    this.sessionAuditTracker = new SessionAuditTracker();
+    this._sessionAuditLog = [];
+    this._pendingAuditJoinMode = 'rejoin';
     this.routeFilter = 'ALL';
     this.routeSearch = '';
     this.expandAllRoutes = false;
@@ -1843,6 +1847,7 @@ class SoulLinkApp {
 
       this.lastRoomJoinPassword = password;
       this.pendingLobbySubmit = true;
+      this._pendingAuditJoinMode = 'create';
       const createPwEl = document.getElementById('create-room-password');
       if (createPwEl) createPwEl.value = '';
       this.socket.send(createPayload);
@@ -1869,6 +1874,7 @@ class SoulLinkApp {
 
       this.lastRoomJoinPassword = password;
       this.pendingLobbySubmit = true;
+      this._pendingAuditJoinMode = 'join';
       this.socket.send({
         type: 'JOIN_ROOM',
         mode: 'join',
@@ -3651,6 +3657,13 @@ class SoulLinkApp {
     }
 
     const me = this.getMe();
+    const joinMode = this._pendingAuditJoinMode;
+    this._pendingAuditJoinMode = 'rejoin';
+    this._sessionAuditLog = this.sessionAuditTracker.filterForRoom(room.id, room.auditLog, {
+      includeInitial: roomChanged && joinMode === 'create',
+      keepFreshJoinForName: roomChanged && joinMode === 'join' ? me?.name || '' : ''
+    });
+
     if (roomChanged || consoleChanged) {
       if (this.isLink4Active()) {
         this.stopLink4Local({ notifyServer: false, reloadSinglePlayer: false });
@@ -5677,9 +5690,11 @@ class SoulLinkApp {
         });
       }
     } else if (this.activeRightTab === 'audit') {
-      container.innerHTML = `
+      const sessionEntries = Array.isArray(this._sessionAuditLog) ? this._sessionAuditLog : [];
+      container.innerHTML = sessionEntries.length
+        ? `
         <div class="audit-feed">
-          ${this.room.auditLog
+          ${sessionEntries
             .map(
               (entry) => `
                 <div class="audit-item audit-${escapeHtml(entry.severity.toLowerCase())}">
@@ -5689,6 +5704,11 @@ class SoulLinkApp {
               `
             )
             .join('')}
+        </div>
+      `
+        : `
+        <div class="audit-feed">
+          <div class="audit-empty">Nenhum evento nesta sessão ainda.</div>
         </div>
       `;
     }
