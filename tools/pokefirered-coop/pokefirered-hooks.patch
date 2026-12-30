@@ -25,7 +25,7 @@ index e930243..3ef2629 100644
          *(ewram_data);
      } > EWRAM
 diff --git a/src/battle_controller_player.c b/src/battle_controller_player.c
-index d8e1fe7..95a2794 100644
+index d8e1fe7..dcb0523 100644
 --- a/src/battle_controller_player.c
 +++ b/src/battle_controller_player.c
 @@ -1,4 +1,5 @@
@@ -109,7 +109,7 @@ index d8e1fe7..95a2794 100644
          if (gPartyMenuUseExitCallback == TRUE)
 +        {
 +            if (SouLinker_IsLocalCoopBattler(gActiveBattler))
-+                SouLinker_SendLocalBattleChoice(gActiveBattler, 2, gSelectedMonPartyId, 0);
++                SouLinker_SendLocalBattleChoice(gActiveBattler, 2, gSelectedMonPartyId, SouLinker_ConsumeRecordedSwitchSwap());
              BtlController_EmitChosenMonReturnValue(1, gSelectedMonPartyId, gBattlePartyCurrentOrder);
 +        }
          else
@@ -130,15 +130,26 @@ index d8e1fe7..95a2794 100644
          BtlController_EmitOneReturnValue(1, gSpecialVar_ItemId);
          PlayerBufferExecCompleted();
      }
-@@ -2409,10 +2437,69 @@ static void HandleChooseActionAfterDma3(void)
+@@ -2409,10 +2437,100 @@ static void HandleChooseActionAfterDma3(void)
      }
  }
  
 +static const u8 sText_SouLinkerWaitPartner[] = _("Aguardando parceiro...");
 +
++static void PlayerHandleChooseAction(void);
++static void PlayerHandleChooseMove(void);
++static void PlayerHandleChooseItem(void);
++static void PlayerHandleChoosePokemon(void);
++
 +static void SouLinkerWaitRemoteAction(void)
 +{
 +    u16 valA = 0, valB = 0;
++    if (!SouLinker_IsPartnerOnline() || SouLinker_IsPartnerDisconnectedInBattle())
++    {
++        SouLinker_HandlePartnerDisconnectInBattle();
++        PlayerHandleChooseAction();
++        return;
++    }
 +    if (SouLinker_TryConsumePartnerBattleChoice(gActiveBattler, 0, &valA, &valB))
 +    {
 +        BtlController_EmitTwoReturnValues(1, (u8)valA, valB);
@@ -149,6 +160,12 @@ index d8e1fe7..95a2794 100644
 +static void SouLinkerWaitRemoteMove(void)
 +{
 +    u16 valA = 0, valB = 0;
++    if (!SouLinker_IsPartnerOnline() || SouLinker_IsPartnerDisconnectedInBattle())
++    {
++        SouLinker_HandlePartnerDisconnectInBattle();
++        PlayerHandleChooseMove();
++        return;
++    }
 +    if (SouLinker_TryConsumePartnerBattleChoice(gActiveBattler, 1, &valA, &valB))
 +    {
 +        BtlController_EmitTwoReturnValues(1, 10, valA);
@@ -159,6 +176,12 @@ index d8e1fe7..95a2794 100644
 +static void SouLinkerWaitRemoteItem(void)
 +{
 +    u16 valA = 0, valB = 0;
++    if (!SouLinker_IsPartnerOnline() || SouLinker_IsPartnerDisconnectedInBattle())
++    {
++        SouLinker_HandlePartnerDisconnectInBattle();
++        PlayerHandleChooseItem();
++        return;
++    }
 +    if (SouLinker_TryConsumePartnerBattleChoice(gActiveBattler, 3, &valA, &valB))
 +    {
 +        BtlController_EmitOneReturnValue(1, valA);
@@ -169,16 +192,24 @@ index d8e1fe7..95a2794 100644
 +static void SouLinkerWaitRemotePokemon(void)
 +{
 +    u16 valA = 0, valB = 0;
++    if (!SouLinker_IsPartnerOnline() || SouLinker_IsPartnerDisconnectedInBattle())
++    {
++        SouLinker_HandlePartnerDisconnectInBattle();
++        PlayerHandleChoosePokemon();
++        return;
++    }
 +    if (SouLinker_TryConsumePartnerBattleChoice(gActiveBattler, 2, &valA, &valB))
 +    {
 +        if (valA < PARTY_SIZE)
 +        {
-+            u8 oldSlot = gBattlerPartyIndexes[gActiveBattler];
-+            if (oldSlot < PARTY_SIZE && oldSlot != valA)
++            u8 swapA = (valB != 0xFFFF) ? (u8)(valB & 0xFF) : gBattlerPartyIndexes[gActiveBattler];
++            u8 swapB = (valB != 0xFFFF) ? (u8)((valB >> 8) & 0xFF) : (u8)valA;
++            if (swapA < PARTY_SIZE && swapB < PARTY_SIZE && swapA != swapB)
 +            {
-+                struct Pokemon tmp = gPlayerParty[oldSlot];
-+                gPlayerParty[oldSlot] = gPlayerParty[valA];
-+                gPlayerParty[valA] = tmp;
++                struct Pokemon tmp = gPlayerParty[swapA];
++                gPlayerParty[swapA] = gPlayerParty[swapB];
++                gPlayerParty[swapB] = tmp;
++                SouLinker_OnSwapPartySlots(swapA, swapB);
 +            }
 +        }
 +        BtlController_EmitChosenMonReturnValue(1, (u8)valA, NULL);
@@ -200,7 +231,7 @@ index d8e1fe7..95a2794 100644
      gBattlerControllerFuncs[gActiveBattler] = HandleChooseActionAfterDma3;
      BattlePutTextOnWindow(gText_EmptyString3, B_WIN_MSG);
      BattlePutTextOnWindow(gText_BattleMenu, B_WIN_ACTION_MENU);
-@@ -2439,6 +2526,11 @@ static void HandleChooseMoveAfterDma3(void)
+@@ -2439,6 +2557,11 @@ static void HandleChooseMoveAfterDma3(void)
  
  static void PlayerHandleChooseMove(void)
  {
@@ -212,7 +243,7 @@ index d8e1fe7..95a2794 100644
      InitMoveSelectionsVarsAndStrings();
      gBattlerControllerFuncs[gActiveBattler] = HandleChooseMoveAfterDma3;
  }
-@@ -2457,6 +2549,12 @@ static void PlayerHandleChooseItem(void)
+@@ -2457,6 +2580,12 @@ static void PlayerHandleChooseItem(void)
  {
      s32 i;
  
@@ -225,7 +256,7 @@ index d8e1fe7..95a2794 100644
      BeginNormalPaletteFade(PALETTES_ALL, 0, 0, 0x10, RGB_BLACK);
      gBattlerControllerFuncs[gActiveBattler] = OpenBagAndChooseItem;
      gBattlerInMenuId = gActiveBattler;
-@@ -2468,6 +2566,13 @@ static void PlayerHandleChoosePokemon(void)
+@@ -2468,6 +2597,13 @@ static void PlayerHandleChoosePokemon(void)
  {
      s32 i;
  
@@ -240,7 +271,7 @@ index d8e1fe7..95a2794 100644
      gTasks[gBattleControllerData[gActiveBattler]].data[0] = gBattleBufferA[gActiveBattler][1] & 0xF;
      *(&gBattleStruct->battlerPreventingSwitchout) = gBattleBufferA[gActiveBattler][1] >> 4;
 diff --git a/src/battle_controllers.c b/src/battle_controllers.c
-index a2662c3..0af9090 100644
+index a2662c3..127568b 100644
 --- a/src/battle_controllers.c
 +++ b/src/battle_controllers.c
 @@ -1,4 +1,5 @@
@@ -255,12 +286,12 @@ index a2662c3..0af9090 100644
          {
 +            if (SouLinker_IsCoopBattleActive() && GET_BATTLER_SIDE2(i) == B_SIDE_PLAYER)
 +            {
-+                s32 startSlot = (i == 0) ? 0 : 3;
-+                s32 endSlot = startSlot + 3;
-+                gBattlerPartyIndexes[i] = startSlot;
-+                for (j = startSlot; j < endSlot; ++j)
++                u8 targetOwner = (i == 0) ? 0 : 1;
++                gBattlerPartyIndexes[i] = (i == 0) ? 0 : 1;
++                for (j = 0; j < PARTY_SIZE; ++j)
 +                {
-+                    if (GetMonData(&gPlayerParty[j], MON_DATA_HP) != 0
++                    if (SouLinker_GetPartySlotOwner((u8)j) == targetOwner
++                     && GetMonData(&gPlayerParty[j], MON_DATA_HP) != 0
 +                     && GetMonData(&gPlayerParty[j], MON_DATA_SPECIES_OR_EGG) != SPECIES_NONE
 +                     && GetMonData(&gPlayerParty[j], MON_DATA_SPECIES_OR_EGG) != SPECIES_EGG
 +                     && !GetMonData(&gPlayerParty[j], MON_DATA_IS_EGG))
@@ -313,7 +344,7 @@ index 64c9e59..d88fd67 100644
      SetGpuReg(REG_OFFSET_BG0HOFS, gBattle_BG0_X);
      SetGpuReg(REG_OFFSET_BG0VOFS, gBattle_BG0_Y);
 diff --git a/src/battle_setup.c b/src/battle_setup.c
-index 6d62084..d371d16 100644
+index 6d62084..eff8db6 100644
 --- a/src/battle_setup.c
 +++ b/src/battle_setup.c
 @@ -1,4 +1,5 @@
@@ -356,12 +387,15 @@ index 6d62084..d371d16 100644
      CpuFill16(0, (void *)BG_PLTT, BG_PLTT_SIZE);
      ResetOamRange(0, 128);
      if (IsPlayerDefeated(gBattleOutcome) == TRUE)
-@@ -899,12 +908,15 @@ void StartTrainerBattle(void)
+@@ -899,12 +908,18 @@ void StartTrainerBattle(void)
      if (GetTrainerBattleMode() == TRAINER_BATTLE_EARLY_RIVAL && GetRivalBattleFlags() & RIVAL_BATTLE_TUTORIAL)
          gBattleTypeFlags |= BATTLE_TYPE_FIRST_BATTLE;
      gMain.savedCallback = CB2_EndTrainerBattle;
 +    if (SouLinker_TryStartTrainerWaitMenu())
++    {
++        ScriptContext_Stop();
 +        return;
++    }
      DoTrainerBattle();
      ScriptContext_Stop();
  }
@@ -372,7 +406,7 @@ index 6d62084..d371d16 100644
      if (sTrainerBattleMode == TRAINER_BATTLE_EARLY_RIVAL)
      {
          if (IsPlayerDefeated(gBattleOutcome) == TRUE)
-@@ -953,6 +965,7 @@ static void CB2_EndTrainerBattle(void)
+@@ -953,6 +968,7 @@ static void CB2_EndTrainerBattle(void)
  
  static void CB2_EndRematchBattle(void)
  {
@@ -380,12 +414,15 @@ index 6d62084..d371d16 100644
      if (gTrainerBattleOpponent_A == TRAINER_SECRET_BASE)
      {
          SetMainCallback2(CB2_ReturnToFieldContinueScriptPlayMapMusic);
-@@ -974,6 +987,8 @@ void StartRematchBattle(void)
+@@ -974,6 +990,11 @@ void StartRematchBattle(void)
  {
      gBattleTypeFlags = BATTLE_TYPE_TRAINER;
      gMain.savedCallback = CB2_EndRematchBattle;
 +    if (SouLinker_TryStartTrainerWaitMenu())
++    {
++        ScriptContext_Stop();
 +        return;
++    }
      DoTrainerBattle();
      ScriptContext_Stop();
  }
@@ -434,6 +471,23 @@ index 542b0f5..401c339 100644
          ReadKeys();
  
          if (gSoftResetDisabled == FALSE
+diff --git a/src/new_game.c b/src/new_game.c
+index 3768b3c..55281f7 100644
+--- a/src/new_game.c
++++ b/src/new_game.c
+@@ -59,10 +59,10 @@ static void InitPlayerTrainerId(void)
+ 
+ static void SetDefaultOptions(void)
+ {
+-    gSaveBlock2Ptr->optionsTextSpeed = OPTIONS_TEXT_SPEED_MID;
++    gSaveBlock2Ptr->optionsTextSpeed = OPTIONS_TEXT_SPEED_FAST;
+     gSaveBlock2Ptr->optionsWindowFrameType = 0;
+     gSaveBlock2Ptr->optionsSound = OPTIONS_SOUND_MONO;
+-    gSaveBlock2Ptr->optionsBattleStyle = OPTIONS_BATTLE_STYLE_SHIFT;
++    gSaveBlock2Ptr->optionsBattleStyle = OPTIONS_BATTLE_STYLE_SET;
+     gSaveBlock2Ptr->optionsBattleSceneOff = FALSE;
+     gSaveBlock2Ptr->regionMapZoom = FALSE;
+     gSaveBlock2Ptr->optionsButtonMode = OPTIONS_BUTTON_MODE_HELP;
 diff --git a/src/option_menu.c b/src/option_menu.c
 index 0b55a34..4104bf4 100644
 --- a/src/option_menu.c
@@ -559,7 +613,7 @@ index 339014d..9064de1 100644
      RunTasks();
      AnimateSprites();
 diff --git a/src/party_menu.c b/src/party_menu.c
-index 7f3a881..923aa8c 100644
+index 7f3a881..f59e0dd 100644
 --- a/src/party_menu.c
 +++ b/src/party_menu.c
 @@ -1,4 +1,5 @@
@@ -568,14 +622,13 @@ index 7f3a881..923aa8c 100644
  #include "gflib.h"
  #include "battle.h"
  #include "battle_anim.h"
-@@ -5965,6 +5966,16 @@ static bool8 TrySwitchInPokemon(void)
+@@ -5965,9 +5966,23 @@ static bool8 TrySwitchInPokemon(void)
          StringExpandPlaceholders(gStringVar4, gText_PkmnCantSwitchOut);
          return FALSE;
      }
-+    if (SouLinker_IsCoopBattleActive())
++    if (SouLinker_IsCoopBattleActive() && !SouLinker_IsPartnerDisconnectedInBattle())
 +    {
-+        u8 partyId = GetPartyIdFromBattleSlot(slot);
-+        if (partyId < SouLinker_GetLocalPartyStart() || partyId > SouLinker_GetLocalPartyEnd())
++        if (SouLinker_GetPartySlotOwner(slot) != SouLinker_GetLocalSlot())
 +        {
 +            GetMonNickname(&gPlayerParty[slot], gStringVar1);
 +            StringExpandPlaceholders(gStringVar4, gText_PkmnCantSwitchOut);
@@ -585,3 +638,11 @@ index 7f3a881..923aa8c 100644
      gSelectedMonPartyId = GetPartyIdFromBattleSlot(slot);
      gPartyMenuUseExitCallback = TRUE;
      newSlot = GetPartyIdFromBattlePartyId(gBattlerPartyIndexes[gBattlerInMenuId]);
++    if (SouLinker_IsCoopBattleActive())
++    {
++        SouLinker_OnSwapPartySlots(newSlot, slot);
++        SouLinker_RecordLocalSwitchSwap(newSlot, slot);
++    }
+     SwitchPartyMonSlots(newSlot, slot);
+     SwapPartyPokemon(&gPlayerParty[newSlot], &gPlayerParty[slot]);
+     return TRUE;

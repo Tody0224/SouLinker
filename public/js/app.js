@@ -2460,10 +2460,20 @@ class SoulLinkApp {
     if (this.isNdsMode() || this.link4Guest?.active || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
     const isLinkActive = Boolean(this.bridge.linkCableActive);
     if (!this._coopBattleActiveAsPartner && !isLinkActive) {
-      // Aplica Text Speed = FAST e Battle Style = SET já nos primeiros frames do Novo Jogo/Intro
+      const effectiveMemVersion =
+        this.bridge.isFireRedSlNet || this.slNetBridge?.detected
+          ? 'firered_slnet'
+          : this.bridge.detectedLayout?.version;
+      if (effectiveMemVersion && effectiveMemVersion !== this.monitor.gameVersion) {
+        this.monitor.setGameVersion(effectiveMemVersion);
+        this.coopOverlay.setGameVersion(effectiveMemVersion === 'firered_slnet' ? 'firered' : effectiveMemVersion);
+      }
+      // Aplica Text Speed = FAST e Battle Style = SET automaticamente desde os primeiros frames
       if (this.bridge.cachedIwramBase !== null || !this.monitor.appliedInitialSetDefault) {
         this.monitor.enforceFastText();
-        this.monitor.enforceSetMode(null, { enforceContinuous: false });
+        this.monitor.enforceSetMode(null, {
+          enforceContinuous: this.room?.rules?.forceSetMode !== false
+        });
       }
     }
     if (!this.room) return;
@@ -3461,12 +3471,27 @@ class SoulLinkApp {
     if (document.hidden) return;
     if (!this.room) {
       if (!this.isNdsMode() && this.romLoaded && this.bridge.isReady() && !this.bridge.linkCableActive) {
+        const effectiveMemVersion =
+          this.bridge.isFireRedSlNet || this.slNetBridge?.detected
+            ? 'firered_slnet'
+            : this.bridge.detectedLayout?.version;
+        if (effectiveMemVersion && effectiveMemVersion !== this.monitor.gameVersion) {
+          this.monitor.setGameVersion(effectiveMemVersion);
+        }
         this.monitor.enforceFastText();
         this.monitor.enforceSetMode(null, { enforceContinuous: true });
       }
       return;
     }
-    if (this.isStoryCoopGuest()) return;
+    if (this.isStoryCoopGuest()) {
+      if (!this.isNdsMode() && this.romLoaded && this.bridge.isReady() && !this.bridge.linkCableActive) {
+        this.monitor.enforceFastText();
+        this.monitor.enforceSetMode(null, {
+          enforceContinuous: this.room?.rules?.forceSetMode !== false
+        });
+      }
+      return;
+    }
 
     if (this.isNdsMode()) {
       if (!this.ndsRomLoaded || !this.ndsBridge.isReady()) return;

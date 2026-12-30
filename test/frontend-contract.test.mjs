@@ -134,7 +134,7 @@ test('CSS contract has balanced braces and preserves Desktop, Nintendo DS dual-l
   assert.ok(css.includes('--link-mint: #22e3b4'));
   assert.ok(css.includes('.gba-shoulders'));
   assert.ok(css.includes('.gba-body'));
-  assert.ok(css.includes('.gba-link-port'));
+  assert.equal(css.includes('.gba-link-port'), false);
   assert.ok(css.includes(':focus-visible'));
   assert.ok(css.includes('@media (prefers-reduced-motion: reduce)'));
 

@@ -62,11 +62,11 @@ export const GEN3_OFFSETS = {
     partyBase: 0x02039854,        // 6 slots x 100 bytes (pokefirered_modern.map)
     battleTypeFlags: 0x0201F374,
     battleOutcome: 0x020206B8,
-    mainInBattle: 0x03004A45,     // gMain (0x0300460C) + 0x439
+    mainInBattle: 0x03004909,     // gMain (0x030044D0) + 0x439
     objectEventsBase: 0x02025AB8, // gObjectEvents[0]
-    saveBlock1Ptr: 0x03006F94,
-    saveBlock2Ptr: 0x03006F98,
-    pokemonStoragePtr: 0x03006F9C,
+    saveBlock1Ptr: 0x03006E58,
+    saveBlock2Ptr: 0x03006E5C,
+    pokemonStoragePtr: 0x03006E60,
     optionsTextSpeedOffset: 0x14,
     optionsTextSpeedMask: 0x07,
     optionsTextSpeedFast: 0x02,
