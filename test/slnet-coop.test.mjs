@@ -464,4 +464,89 @@ test('FireRed Co-op SLNET ROM: auto-selects firered_slnet layout, detects Squirt
   assert.equal(captures[0].stats.spAtk, 13);
 });
 
+test('SouLinkerNetBridge.getLocalPose + Gen3MemoryMonitor firered_slnet alternate SaveBlock1 fallback keep item radar & pose alive', async () => {
+  const { Gen3MemoryMonitor } = await import('../public/js/emulator/gen3-memory.js');
+  const { scanIwramInHeap, GEN3_EWRAM_LAYOUTS } = await import('../public/js/emulator/mgba-bridge.js');
 
+  // 1) SouLinkerNetBridge exposes localPose directly from SLNET_OFF.LOCAL_POSE in EWRAM
+  const mock = createMockEwramBridge(0x3c484);
+  const net = new SouLinkerNetBridge({ bridge: mock });
+  assert.equal(net.discoverMailbox(), true);
+  assert.equal(net.getLocalPose(), null, 'Pose zerada antes de iniciar jogo deve permanecer null');
+
+  const pose = new Uint8Array(16);
+  pose[0] = 3; // mapGroup (Kanto cities/routes)
+  pose[1] = 1; // mapNum (Viridian City)
+  pose[2] = 17; // x = 17
+  pose[4] = 8; // y = 8
+  pose[6] = 4; // facing = right
+  pose[8] = 1; // gender = 1
+  pose[9] = 0; // state = overworld
+  pose[12] = 5; // seq = 5
+  pose[14] = 1; // flags: moving
+  mock.ewram.set(pose, mock.mailboxOffset + SLNET_OFF.LOCAL_POSE);
+
+  net.tick(2000);
+  const slPose = net.getLocalPose();
+  assert.ok(slPose);
+  assert.equal(slPose.mapGroup, 3);
+  assert.equal(slPose.mapNum, 1);
+  assert.equal(slPose.x, 17);
+  assert.equal(slPose.y, 8);
+  assert.equal(slPose.facing, 'right');
+  assert.equal(slPose.moving, true);
+  assert.equal(slPose.gender, 1);
+
+  // 2) Gen3MemoryMonitor resolves SaveBlock1/SaveBlock2 even when ROM places pointers at 0x03006F94 instead of 0x03006E58
+  const ewram = new Uint8Array(256 * 1024);
+  const iwram = new Uint8Array(32 * 1024);
+  const sb1Off = 0x10000;
+  const sb2Off = 0x14000;
+  const storOff = 0x18000;
+  const dvIwram = new DataView(iwram.buffer);
+  // Leave 0x03006E58 as 0, write pointers at 0x03006F94 (matching GEN3_EWRAM_LAYOUTS.firered_slnet)
+  dvIwram.setUint32(0x6f94, 0x02000000 + sb1Off, true);
+  dvIwram.setUint32(0x6f98, 0x02000000 + sb2Off, true);
+  dvIwram.setUint32(0x6f9c, 0x02000000 + storOff, true);
+
+  // Populate SaveBlock1 Viridian City (3:1, X:17 Y:8) + SaveBlock2 options/TID
+  const dvEwram = new DataView(ewram.buffer);
+  dvEwram.setInt16(sb1Off + 0x00, 17, true);
+  dvEwram.setInt16(sb1Off + 0x02, 8, true);
+  ewram[sb1Off + 0x04] = 3;
+  ewram[sb1Off + 0x05] = 1;
+  ewram[sb1Off + 0x0ee0 + (461 >> 3)] |= 1 << (461 & 7);
+  ewram[sb2Off + 0x00] = 0xbb; // playerName non-empty
+  dvEwram.setUint32(sb2Off + 0x0a, 0x12345678, true);
+  ewram[sb2Off + 0x14] = 0x02; // FAST text
+
+  const memBridge = {
+    isReady: () => true,
+    readBytes(addr, len) {
+      if ((addr >>> 24) === 0x02) return ewram.subarray(addr & 0x3ffff, (addr & 0x3ffff) + len);
+      if ((addr >>> 24) === 0x03) return iwram.subarray(addr & 0x7fff, (addr & 0x7fff) + len);
+      return null;
+    }
+  };
+  const mon = new Gen3MemoryMonitor(memBridge, 'firered_slnet');
+  const resolvedPose = mon.readPlayerPose();
+  assert.ok(resolvedPose, 'readPlayerPose deve resolver SaveBlock1 em 0x03006F94 mesmo com 0x03006E58 zerado');
+  assert.equal(resolvedPose.mapGroup, 3);
+  assert.equal(resolvedPose.mapNum, 1);
+  assert.equal(resolvedPose.x, 17);
+  assert.equal(resolvedPose.y, 8);
+  assert.equal(mon.isFlagSet(461), true, 'readSaveFlagsBlock também deve resolver via fallback 0x03006F94');
+
+  // 3) scanIwramInHeap finds firered_slnet IWRAM even when pointers are at altSb1PtrOffs (0x006E58)
+  const iwramAlt = new Uint8Array(32 * 1024);
+  const dvAlt = new DataView(iwramAlt.buffer);
+  dvAlt.setUint32(0x6e58, 0x02000000 + sb1Off, true);
+  dvAlt.setUint32(0x6e5c, 0x02000000 + sb2Off, true);
+  dvAlt.setUint32(0x6e60, 0x02000000 + storOff, true);
+  const heap = new Uint8Array(512 * 1024);
+  heap.set(ewram, 0x20000);
+  heap.set(iwramAlt, 0x60000); // adjacent ewramBase + 0x40000
+  const slLayout = GEN3_EWRAM_LAYOUTS.find((l) => l.version === 'firered_slnet');
+  const foundIwram = scanIwramInHeap(heap, 0x20000, slLayout, { deep: false });
+  assert.equal(foundIwram, 0x60000, 'scanIwramInHeap deve localizar IWRAM tanto em 0x006F94 quanto em 0x006E58');
+});

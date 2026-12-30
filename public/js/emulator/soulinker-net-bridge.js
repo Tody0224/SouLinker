@@ -125,6 +125,7 @@ export class SouLinkerNetBridge {
     this._scanCooldown = 0;
     this.localState = 0;
     this.localTrainerId = 0;
+    this.localPose = null;
     this.singleTruthBattle = false;
     this._lastWrittenHdrSig = '';
     this._lastHdrWriteAt = 0;
@@ -140,9 +141,14 @@ export class SouLinkerNetBridge {
     this._scanCooldown = 0;
     this.localState = 0;
     this.localTrainerId = 0;
+    this.localPose = null;
     this.singleTruthBattle = false;
     this._lastWrittenHdrSig = '';
     this._lastHdrWriteAt = 0;
+  }
+
+  getLocalPose() {
+    return this.localPose ? { ...this.localPose } : null;
   }
 
   isInCoopBattle() {
@@ -337,6 +343,35 @@ export class SouLinkerNetBridge {
       this.localState = poseBytes[9];
       this.localTrainerId = poseBytes[10] | (poseBytes[11] << 8);
       const seq = poseBytes[12] | (poseBytes[13] << 8);
+      const mapGroup = poseBytes[0];
+      const mapNum = poseBytes[1];
+      const x = ((poseBytes[2] | (poseBytes[3] << 8)) << 16) >> 16;
+      const y = ((poseBytes[4] | (poseBytes[5] << 8)) << 16) >> 16;
+      if (
+        mapGroup <= 45 &&
+        mapNum <= 140 &&
+        x >= -10 &&
+        y >= -10 &&
+        x <= 512 &&
+        y <= 512 &&
+        !(mapGroup === 0 && mapNum === 0 && x === 0 && y === 0 && seq === 0)
+      ) {
+        const dirCode = poseBytes[6] & 0x0f;
+        const facing =
+          dirCode === 2 ? 'up' : dirCode === 3 ? 'left' : dirCode === 4 ? 'right' : 'down';
+        const flags = poseBytes[14] | (poseBytes[15] << 8);
+        this.localPose = {
+          mapGroup,
+          mapNum,
+          x,
+          y,
+          facing,
+          moving: (flags & 1) !== 0,
+          gender: poseBytes[8] === 1 ? 1 : 0,
+          inBattle: this.localState === 2,
+          seq
+        };
+      }
       if (seq !== this._lastLocalSeq && nowMs - this._lastPoseSentAt >= this._poseThrottleMs) {
         this._lastLocalSeq = seq;
         this._lastPoseSentAt = nowMs;

@@ -1,4 +1,4 @@
-import { getRoutesForGame, getSpeciesName } from './data/routes-gen3.js';
+import { getRoutesForGame, getSpeciesName, mapCoordsToRouteId } from './data/routes-gen3.js';
 import {
   FIRERED_SECTION_ITEMS,
   formatRelativeItemPosition,
@@ -2608,8 +2608,34 @@ class SoulLinkApp {
     }
   }
 
+  _readEffectiveLocalPose() {
+    if (this.isNdsMode() || !this.romLoaded || !this.bridge?.isReady()) return null;
+    let pose = null;
+    if (this.bridge.mode !== 'WASM' || this.bridge.cachedIwramBase !== null) {
+      pose = this.monitor.readPlayerPose();
+    }
+    if (!pose && this.slNetBridge?.detected) {
+      const slPose = this.slNetBridge.getLocalPose();
+      if (slPose) {
+        pose = {
+          mapGroup: slPose.mapGroup,
+          mapNum: slPose.mapNum,
+          routeId: mapCoordsToRouteId('firered', slPose.mapGroup, slPose.mapNum),
+          x: slPose.x,
+          y: slPose.y,
+          facing: slPose.facing,
+          moving: slPose.moving,
+          gender: slPose.gender,
+          inBattle: slPose.inBattle
+        };
+      }
+    }
+    return pose;
+  }
+
   pollCoopPose() {
-    if (this.isNdsMode() || this.link4Guest?.active || this._coopBattleActiveAsPartner || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
+    if (this.isNdsMode() || this.link4Guest?.active || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
+    if (this._coopBattleActiveAsPartner && this.localPose) return;
     const isLinkActive = Boolean(this.bridge.linkCableActive);
     if (!this._coopBattleActiveAsPartner && !isLinkActive) {
       const effectiveMemVersion =
@@ -2629,8 +2655,9 @@ class SoulLinkApp {
       }
     }
     if (!this.room) return;
-    // Em WASM, aguarda pollRam localizar a IWRAM antes de ler pose para evitar scans extras
-    if (this.bridge.mode === 'WASM' && this.bridge.cachedIwramBase === null) return;
+    const hasSlNetPose = Boolean(this.slNetBridge?.detected && this.slNetBridge.getLocalPose());
+    // Em WASM, aguarda pollRam localizar a IWRAM antes de ler pose (exceto se SLNET já fornece LOCAL_POSE via EWRAM)
+    if (this.bridge.mode === 'WASM' && this.bridge.cachedIwramBase === null && !hasSlNetPose) return;
 
     const hasOtherPlayers = (this.room.players?.length || 0) > 1;
     const now = Date.now();
@@ -2642,7 +2669,7 @@ class SoulLinkApp {
     if (!hasOtherPlayers && now - this.lastSoloPosePollAt < (itemsTabActive ? 150 : 500)) return;
     this.lastSoloPosePollAt = now;
 
-    const pose = this.monitor.readPlayerPose();
+    const pose = this._readEffectiveLocalPose();
     if (!pose) return;
 
     const prevRouteId = this.currentRouteId;
@@ -3610,6 +3637,10 @@ class SoulLinkApp {
     this._coopBattleIsSlNet = Boolean(this.slNetBridge?.detected || this.bridge?.isFireRedSlNet);
     this._coopBattleLeftPlayerId = msg.leftPlayerId || msg.leaderId || '';
     this._coopBattleRightPlayerId = msg.rightPlayerId || msg.partnerId || this.playerId;
+    if (!this.localPose) {
+      const preBattlePose = this._readEffectiveLocalPose();
+      if (preBattlePose) this.localPose = preBattlePose;
+    }
     this._coopBattleActiveAsPartner = true;
     this._coopBattleTurnSlot = typeof msg.activeTurnSlot === 'number' ? msg.activeTurnSlot : -1;
     this.bridge.pause();
@@ -5675,6 +5706,10 @@ class SoulLinkApp {
         });
       }
     } else if (this.activeRightTab === 'items') {
+      if (!this.isNdsMode() && !this.localPose && this.romLoaded && this.bridge?.isReady()) {
+        const freshPose = this._readEffectiveLocalPose();
+        if (freshPose) this.localPose = freshPose;
+      }
       const flagsBlock = !this.isNdsMode() && this.romLoaded ? this.monitor.readSaveFlagsBlock() : null;
       const varsBlock = !this.isNdsMode() && this.romLoaded ? this.monitor.readSaveVarsBlock() : null;
       const pose = !this.isNdsMode() ? this.localPose : null;

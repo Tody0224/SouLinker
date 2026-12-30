@@ -176,7 +176,7 @@ export function isValidQuetzalPokemonAt(heap, slotAddr) {
 export const GEN3_EWRAM_LAYOUTS = [
   { version: 'emerald', countOff: 0x0244E9, partyOff: 0x0244EC, sb1PtrOff: 0x005D8C, sb2PtrOff: 0x005D90, storagePtrOff: 0x005D94 },
   { version: 'firered', countOff: 0x024029, partyOff: 0x024284, sb1PtrOff: 0x005008, sb2PtrOff: 0x00500C, storagePtrOff: 0x005010 },
-  { version: 'firered_slnet', countOff: 0x0395F9, partyOff: 0x039854, sb1PtrOff: 0x006F94, sb2PtrOff: 0x006F98, storagePtrOff: 0x006F9C }
+  { version: 'firered_slnet', countOff: 0x0395F9, partyOff: 0x039854, sb1PtrOff: 0x006F94, sb2PtrOff: 0x006F98, storagePtrOff: 0x006F9C, altSb1PtrOffs: [0x006E58] }
 ];
 
 const SLNET_EWRAM_KNOWN_OFF = 0x03C484;
@@ -457,7 +457,8 @@ export function scanIwramInHeap(heap, ewramBase, layout, { deep = true, isQuetza
   if (!heap || ewramBase === null || !layout || heap.length < 0x8000) return null;
 
   const maxBase = heap.length - 0x8000;
-  const { sb1PtrOff, sb2PtrOff, storagePtrOff, partyOff } = layout;
+  const { sb1PtrOff, altSb1PtrOffs, partyOff } = layout;
+  const candidateSb1Offs = altSb1PtrOffs?.length ? [sb1PtrOff, ...altSb1PtrOffs] : [sb1PtrOff];
   const partyOtId = readU32LE(
     heap,
     ewramBase + (isQuetzal ? QUETZAL_DEFAULT_PARTY_OFF : partyOff) + 0x04
@@ -465,15 +466,18 @@ export function scanIwramInHeap(heap, ewramBase, layout, { deep = true, isQuetza
 
   const checkIwramBase = (base) => {
     if (base < 0 || base > maxBase || base === ewramBase) return 0;
-    const sb1 = readU32LE(heap, base + sb1PtrOff);
-    const sb2 = readU32LE(heap, base + sb2PtrOff);
-    const storage = readU32LE(heap, base + storagePtrOff);
-    if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) return 0;
-    if (!isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage, { isQuetzal })) return 0;
-    const sb2Local = ewramBase + (sb2 & 0x03ffff);
-    const trainerId = readU32LE(heap, sb2Local + 0x0a);
-    if (partyOtId !== 0 && trainerId === partyOtId) return 2; // match exato
-    return 1; // match estrutural válido
+    for (const ptrOff of candidateSb1Offs) {
+      const sb1 = readU32LE(heap, base + ptrOff);
+      const sb2 = readU32LE(heap, base + ptrOff + 4);
+      const storage = readU32LE(heap, base + ptrOff + 8);
+      if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) continue;
+      if (!isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage, { isQuetzal })) continue;
+      const sb2Local = ewramBase + (sb2 & 0x03ffff);
+      const trainerId = readU32LE(heap, sb2Local + 0x0a);
+      if (partyOtId !== 0 && trainerId === partyOtId) return 2; // match exato
+      return 1; // match estrutural válido
+    }
+    return 0;
   };
 
   let fallbackCandidate = null;
@@ -599,19 +603,24 @@ export function scanSaveBlockPairInHeap(heap, preferredVersion = null, romBytes 
   // Fase 1: Páginas alinhadas 64KB / 4KB (< 0.2ms)
   for (const stride of [65536, 4096]) {
     for (const layout of layouts) {
-      const ptrWordOff = layout.sb1PtrOff >>> 2;
-      for (let base = 0; base <= maxIwramBase; base += stride) {
-        if (stride === 4096 && (base & 0xffff) === 0) continue;
-        const idx = (base >>> 2) + ptrWordOff;
-        const sb1 = u32[idx];
-        if (sb1 < 0x02000000 || sb1 > 0x0203f800 || (sb1 & 3) !== 0) continue;
-        const sb2 = u32[idx + 1];
-        const storage = u32[idx + 2];
-        if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) continue;
+      const ptrOffList = layout.altSb1PtrOffs?.length
+        ? [layout.sb1PtrOff, ...layout.altSb1PtrOffs]
+        : [layout.sb1PtrOff];
+      for (const ptrOff of ptrOffList) {
+        const ptrWordOff = ptrOff >>> 2;
+        for (let base = 0; base <= maxIwramBase; base += stride) {
+          if (stride === 4096 && (base & 0xffff) === 0) continue;
+          const idx = (base >>> 2) + ptrWordOff;
+          const sb1 = u32[idx];
+          if (sb1 < 0x02000000 || sb1 > 0x0203f800 || (sb1 & 3) !== 0) continue;
+          const sb2 = u32[idx + 1];
+          const storage = u32[idx + 2];
+          if (!isValidSaveBlockPtrTriple(sb1, sb2, storage)) continue;
 
-        const ewramBase = resolveEwramForIwram(base, sb1, sb2, storage, layout);
-        if (ewramBase !== null) {
-          return { ewramBase, iwramBase: base, layout };
+          const ewramBase = resolveEwramForIwram(base, sb1, sb2, storage, layout);
+          if (ewramBase !== null) {
+            return { ewramBase, iwramBase: base, layout };
+          }
         }
       }
     }
@@ -2102,27 +2111,32 @@ export class MgbaBridge {
 
     const hasValidIwram = this.cachedIwramBase !== null && this.cachedIwramBase + 0x8000 <= heap.length;
     if (hasValidIwram) {
-      const sb1 = readU32LE(heap, this.cachedIwramBase + sb1PtrOff);
-      const sb2 = readU32LE(heap, this.cachedIwramBase + sb2PtrOff);
-      const storage = readU32LE(heap, this.cachedIwramBase + storagePtrOff);
-      if (
-        isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
-        isValidGen3SaveBlockDataAt(heap, this.cachedEwramBase, sb1, sb2, storage, { isQuetzal: Boolean(this.isQuetzal) })
-      ) {
-        // No Cabo Link, garante que o cache não apontou acidentalmente para o núcleo do parceiro
+      const ptrOffs = this.detectedLayout.altSb1PtrOffs?.length
+        ? [sb1PtrOff, ...this.detectedLayout.altSb1PtrOffs]
+        : [sb1PtrOff];
+      for (const ptrOff of ptrOffs) {
+        const sb1 = readU32LE(heap, this.cachedIwramBase + ptrOff);
+        const sb2 = readU32LE(heap, this.cachedIwramBase + ptrOff + 4);
+        const storage = readU32LE(heap, this.cachedIwramBase + ptrOff + 8);
         if (
-          this.linkCableActive &&
-          this._linkLocalIdentity?.trainerId &&
-          this._linkRemoteIdentity?.trainerId &&
-          this._linkLocalIdentity.trainerId !== this._linkRemoteIdentity.trainerId
+          isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
+          isValidGen3SaveBlockDataAt(heap, this.cachedEwramBase, sb1, sb2, storage, { isQuetzal: Boolean(this.isQuetzal) })
         ) {
-          const sb2Local = this.cachedEwramBase + (sb2 & 0x03ffff);
-          const tid = readU32LE(heap, sb2Local + 0x0a);
-          if (tid === this._linkRemoteIdentity.trainerId) {
-            return false;
+          // No Cabo Link, garante que o cache não apontou acidentalmente para o núcleo do parceiro
+          if (
+            this.linkCableActive &&
+            this._linkLocalIdentity?.trainerId &&
+            this._linkRemoteIdentity?.trainerId &&
+            this._linkLocalIdentity.trainerId !== this._linkRemoteIdentity.trainerId
+          ) {
+            const sb2Local = this.cachedEwramBase + (sb2 & 0x03ffff);
+            const tid = readU32LE(heap, sb2Local + 0x0a);
+            if (tid === this._linkRemoteIdentity.trainerId) {
+              return false;
+            }
           }
+          return true;
         }
-        return true;
       }
     }
 

@@ -164,6 +164,8 @@ export class Gen3MemoryMonitor {
     this.isQuetzal = false;
     this._quetzalPartyLoc = null;
     this._quetzalSbPtrs = null;
+    this._resolvedSbPtrs = null;
+    this._nextSbPtrScanAt = 0;
     this._decBuf = new Uint8Array(48);
     this._decView = new DataView(this._decBuf.buffer);
   }
@@ -171,6 +173,8 @@ export class Gen3MemoryMonitor {
   setGameVersion(version) {
     this.gameVersion = version;
     this.offsets = GEN3_OFFSETS[version] || GEN3_OFFSETS.emerald;
+    this._resolvedSbPtrs = null;
+    this._nextSbPtrScanAt = 0;
   }
 
   setRomCatalog(catalog) {
@@ -203,6 +207,8 @@ export class Gen3MemoryMonitor {
     this.appliedInitialSetDefault = false;
     this._quetzalPartyLoc = null;
     this._quetzalSbPtrs = null;
+    this._resolvedSbPtrs = null;
+    this._nextSbPtrScanAt = 0;
   }
 
   readU32(addr) {
@@ -214,6 +220,83 @@ export class Gen3MemoryMonitor {
   readU8(addr) {
     const b = this.bridge.readBytes(addr, 1);
     return b ? b[0] : 0;
+  }
+
+  resolveSaveBlockPtrs() {
+    if (!this.bridge.isReady()) return null;
+    const isEwramPtr = (p) => p >= 0x02000000 && p <= 0x0203F800 && (p & 3) === 0;
+
+    const primarySb1 = this.readU32(this.offsets.saveBlock1Ptr);
+    const primarySb2 = this.readU32(this.offsets.saveBlock2Ptr);
+    if (isEwramPtr(primarySb1) || isEwramPtr(primarySb2)) {
+      return {
+        sb1Addr: isEwramPtr(primarySb1) ? primarySb1 : 0,
+        sb2Addr: isEwramPtr(primarySb2) ? primarySb2 : 0
+      };
+    }
+
+    if (this._resolvedSbPtrs) {
+      const sb1Addr = this.readU32(this._resolvedSbPtrs.sb1PtrAddr);
+      const sb2Addr = this.readU32(this._resolvedSbPtrs.sb2PtrAddr);
+      if (isEwramPtr(sb1Addr)) {
+        return { sb1Addr, sb2Addr: isEwramPtr(sb2Addr) ? sb2Addr : 0 };
+      }
+      this._resolvedSbPtrs = null;
+    }
+
+    const altCandidates =
+      this.gameVersion === 'firered_slnet'
+        ? [
+            { sb1PtrAddr: 0x03006F94, sb2PtrAddr: 0x03006F98 },
+            { sb1PtrAddr: 0x03006E58, sb2PtrAddr: 0x03006E5C }
+          ]
+        : [];
+    for (const cand of altCandidates) {
+      const sb1 = this.readU32(cand.sb1PtrAddr);
+      const sb2 = this.readU32(cand.sb2PtrAddr);
+      const storage = this.readU32(cand.sb2PtrAddr + 4);
+      if (
+        isEwramPtr(sb1) &&
+        isEwramPtr(sb2) &&
+        isEwramPtr(storage) &&
+        sb1 !== sb2 &&
+        sb1 !== storage &&
+        sb2 !== storage
+      ) {
+        this._resolvedSbPtrs = cand;
+        return { sb1Addr: sb1, sb2Addr: sb2 };
+      }
+    }
+
+    const now = Date.now();
+    if (now < this._nextSbPtrScanAt) return null;
+    this._nextSbPtrScanAt = now + 400;
+
+    const iwram = this.bridge.readBytes(0x03004000, 0x4000);
+    if (!iwram || iwram.length < 0x4000) return null;
+    const dv = new DataView(iwram.buffer, iwram.byteOffset, iwram.byteLength);
+    for (let off = 0; off <= iwram.length - 12; off += 4) {
+      const sb1 = dv.getUint32(off, true);
+      if (!isEwramPtr(sb1)) continue;
+      const sb2 = dv.getUint32(off + 4, true);
+      const storage = dv.getUint32(off + 8, true);
+      if (!isEwramPtr(sb2) || !isEwramPtr(storage)) continue;
+      if (
+        Math.abs(sb1 - sb2) < 0x0e00 ||
+        Math.abs(sb1 - storage) < 0x0e00 ||
+        Math.abs(sb2 - storage) < 0x0e00
+      ) {
+        continue;
+      }
+      const battleOpt = this.readU8(sb2 + this.offsets.optionsBattleOffset);
+      if ((battleOpt & 0xF0) !== 0) continue;
+      this._resolvedSbPtrs = {
+        sb1PtrAddr: 0x03004000 + off,
+        sb2PtrAddr: 0x03004000 + off + 4
+      };
+      return { sb1Addr: sb1, sb2Addr: sb2 };
+    }
+    return null;
   }
 
   parsePokemonStruct(bytes, slotAddress = 0) {
@@ -708,8 +791,10 @@ export class Gen3MemoryMonitor {
       sb2Addr = ptrs.sb2Addr;
       coordOffset = 0x470;
     } else {
-      sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
-      sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
+      const ptrs = this.resolveSaveBlockPtrs();
+      if (!ptrs || !ptrs.sb1Addr) return null;
+      sb1Addr = ptrs.sb1Addr;
+      sb2Addr = ptrs.sb2Addr;
     }
     if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
 
@@ -797,9 +882,9 @@ export class Gen3MemoryMonitor {
    */
   readSaveFlagsBlock() {
     if (!this.bridge.isReady() || this.isQuetzal) return null;
-    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
-    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
-    const raw = this.bridge.readBytes(sb1Addr + this.offsets.flagsOffset, 288);
+    const ptrs = this.resolveSaveBlockPtrs();
+    if (!ptrs || !ptrs.sb1Addr) return null;
+    const raw = this.bridge.readBytes(ptrs.sb1Addr + this.offsets.flagsOffset, 288);
     if (!raw || raw.length < 288) return null;
     return raw;
   }
@@ -823,9 +908,9 @@ export class Gen3MemoryMonitor {
    */
   readSaveVarsBlock() {
     if (!this.bridge.isReady() || this.isQuetzal || !this.offsets.varsOffset) return null;
-    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
-    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
-    const raw = this.bridge.readBytes(sb1Addr + this.offsets.varsOffset, 512);
+    const ptrs = this.resolveSaveBlockPtrs();
+    if (!ptrs || !ptrs.sb1Addr) return null;
+    const raw = this.bridge.readBytes(ptrs.sb1Addr + this.offsets.varsOffset, 512);
     if (!raw || raw.length < 512) return null;
     return raw;
   }
@@ -861,8 +946,9 @@ export class Gen3MemoryMonitor {
       return count;
     }
 
-    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
-    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return 0;
+    const ptrs = this.resolveSaveBlockPtrs();
+    if (!ptrs || !ptrs.sb1Addr) return 0;
+    const sb1Addr = ptrs.sb1Addr;
 
     const startFlag = this.offsets.badgeFlagStart;
     const baseByte = this.offsets.flagsOffset + (startFlag >> 3);
@@ -885,9 +971,9 @@ export class Gen3MemoryMonitor {
       if (!ptrs) return 0;
       return this.readU32(ptrs.sb2Addr + 0x0A);
     }
-    const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
-    if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800) return 0;
-    return this.readU32(sb2Addr + 0x0A);
+    const ptrs = this.resolveSaveBlockPtrs();
+    if (!ptrs || ptrs.sb2Addr < 0x02000000 || ptrs.sb2Addr > 0x0203F800) return 0;
+    return this.readU32(ptrs.sb2Addr + 0x0A);
   }
 
   /**
@@ -985,8 +1071,9 @@ export class Gen3MemoryMonitor {
    */
   readStoryProgressFlags() {
     if (!this.bridge.isReady()) return null;
-    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
-    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
+    const ptrs = this.resolveSaveBlockPtrs();
+    if (!ptrs || !ptrs.sb1Addr) return null;
+    const sb1Addr = ptrs.sb1Addr;
 
     const tRaw = this.bridge.readBytes(sb1Addr + this.offsets.trainerFlagsOffset, this.offsets.trainerFlagsLength);
     if (!tRaw || tRaw.length < this.offsets.trainerFlagsLength) return null;
@@ -1025,8 +1112,9 @@ export class Gen3MemoryMonitor {
   writeStoryProgressFlags(trainerFlags, badgeMask) {
     if (!this.bridge.isReady()) return false;
     if (this.isInActiveBattle()) return false;
-    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
-    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return false;
+    const ptrs = this.resolveSaveBlockPtrs();
+    if (!ptrs || !ptrs.sb1Addr) return false;
+    const sb1Addr = ptrs.sb1Addr;
 
     const expectedLen = this.offsets.trainerFlagsLength;
     if (trainerFlags && trainerFlags.length >= expectedLen) {
@@ -1076,7 +1164,8 @@ export class Gen3MemoryMonitor {
 
   enforceFastText() {
     if (this.isQuetzal) return false;
-    const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
+    const ptrs = this.resolveSaveBlockPtrs();
+    const sb2Addr = ptrs?.sb2Addr || 0;
     if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800 || (sb2Addr & 3) !== 0) return false;
 
     const battleOpt = this.readU8(sb2Addr + this.offsets.optionsBattleOffset);
@@ -1098,7 +1187,8 @@ export class Gen3MemoryMonitor {
 
   enforceSetMode(onViolation, { enforceContinuous = true } = {}) {
     if (this.isQuetzal) return false;
-    const sb2Addr = this.readU32(this.offsets.saveBlock2Ptr);
+    const ptrs = this.resolveSaveBlockPtrs();
+    const sb2Addr = ptrs?.sb2Addr || 0;
     if (sb2Addr < 0x02000000 || sb2Addr > 0x0203F800 || (sb2Addr & 3) !== 0) return false;
 
     const textOpt = this.readU8(sb2Addr + this.offsets.optionsTextSpeedOffset);
