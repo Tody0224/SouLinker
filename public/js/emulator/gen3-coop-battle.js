@@ -9,8 +9,12 @@
  *  5. Detecção automática em IWRAM de qual slot (Esquerda = Líder / Direita = Parceiro) está escolhendo ação na Batalha em Dupla.
  */
 
+import { encodeGbaString } from '../data/routes-gen3.js';
+
 export const GEN3_PARTY_SLOT_SIZE = 100;
 export const GEN3_MAX_PARTY = 6;
+export const SLNET_PKT_BATTLE_JOIN_TYPE = 0x11;
+export const SLNET_BATTLE_JOIN_PAYLOAD_SIZE = 320;
 
 export function bytesToBase64(bytes) {
   if (!bytes || bytes.length === 0) return '';
@@ -313,6 +317,122 @@ export function extractCoopBattleResults(postBattleSlotsRaw, manifest) {
   };
 }
 
+/**
+ * Monta o pacote SLNET_PKT_BATTLE_JOIN (320 bytes + cabeçalho de 4 bytes = 324 bytes)
+ * localmente no navegador do Líder para iniciar uma única Batalha em Dupla 2v2 sem dessincronia.
+ * Os Pokémon do Parceiro são recriptografados reversivelmente para `localOtId` (obediência + EXP 1.0x).
+ */
+export function buildSlNetBattleJoinPacket({
+  partySlots = [],
+  localOtId = 0,
+  partnerName = 'COOP',
+  trainerId = 0,
+  gender = 0
+} = {}) {
+  const normalized = (partySlots || [])
+    .map((s, idx) => normalizeSlotInput(s, idx))
+    .filter(Boolean)
+    .slice(0, GEN3_MAX_PARTY);
+  if (normalized.length === 0) return null;
+
+  const chosen = prioritizeHealthy(normalized).slice(0, 3);
+  const effectiveOtId = (Number(localOtId) || 0) >>> 0;
+  const safeTrainerId = (Number(trainerId) || 0) & 0xffff;
+
+  const payloadBytes = new Uint8Array(SLNET_BATTLE_JOIN_PAYLOAD_SIZE);
+  const pv = new DataView(payloadBytes.buffer);
+  payloadBytes[0] = 1; // accepted
+  payloadBytes[1] = (Number(gender) || 0) & 0xff;
+  payloadBytes[2] = chosen.length & 0xff;
+  payloadBytes[3] = 0;
+  pv.setUint16(4, safeTrainerId, true);
+  pv.setUint16(6, 0, true);
+  pv.setUint32(8, effectiveOtId, true);
+
+  const encodedName = encodeGbaString(String(partnerName || 'COOP').slice(0, 7), 8);
+  payloadBytes.set(encodedName.subarray(0, 8), 12);
+
+  const entries = [];
+  const injectedPartnerPids = [];
+
+  for (let i = 0; i < chosen.length; i++) {
+    const mon = chosen[i];
+    const reenc =
+      effectiveOtId !== 0
+        ? reencryptGen3PokemonOtId(mon.rawBytes, effectiveOtId)
+        : new Uint8Array(mon.rawBytes);
+    payloadBytes.set(reenc.subarray(0, GEN3_PARTY_SLOT_SIZE), 20 + i * GEN3_PARTY_SLOT_SIZE);
+    injectedPartnerPids.push(mon.pid);
+    entries.push({
+      mergedIndex: i,
+      owner: 'partner',
+      originalIndex: mon.originalIndex,
+      pid: mon.pid,
+      originalOtId: mon.otId,
+      speciesId: mon.speciesId,
+      speciesName: mon.speciesName,
+      nickname: mon.nickname
+    });
+  }
+
+  const framedBytes = new Uint8Array(4 + SLNET_BATTLE_JOIN_PAYLOAD_SIZE);
+  framedBytes[0] = SLNET_PKT_BATTLE_JOIN_TYPE;
+  framedBytes[1] = 0;
+  framedBytes[2] = SLNET_BATTLE_JOIN_PAYLOAD_SIZE & 0xff;
+  framedBytes[3] = (SLNET_BATTLE_JOIN_PAYLOAD_SIZE >> 8) & 0xff;
+  framedBytes.set(payloadBytes, 4);
+
+  return {
+    framedBytes,
+    payloadBytes,
+    partyCount: chosen.length,
+    entries,
+    injectedPartnerPids,
+    summaryMons: chosen.map((m) => ({
+      pid: m.pid,
+      speciesId: m.speciesId,
+      speciesName: m.speciesName,
+      nickname: m.nickname,
+      level: m.level,
+      hp: m.hp,
+      maxHp: m.maxHp
+    }))
+  };
+}
+
+/**
+ * Converte o último snapshot capturado dos Pokémon do Parceiro durante a luta SLNET
+ * de volta para o OTID original do Parceiro.
+ */
+export function extractSlNetPartnerUpdates(latestSlotByPid, partnerEntries = []) {
+  if (!latestSlotByPid || !Array.isArray(partnerEntries) || partnerEntries.length === 0) {
+    return [];
+  }
+  const updates = [];
+  for (const entry of partnerEntries) {
+    const rawSlot = latestSlotByPid instanceof Map ? latestSlotByPid.get(entry.pid) : latestSlotByPid[entry.pid];
+    const updated = normalizeSlotInput(rawSlot, entry.originalIndex);
+    if (!updated) continue;
+
+    const restoredPartnerBytes = reencryptGen3PokemonOtId(updated.rawBytes, entry.originalOtId);
+    if (!restoredPartnerBytes) continue;
+
+    updates.push({
+      originalIndex: entry.originalIndex,
+      pid: entry.pid,
+      originalOtId: entry.originalOtId,
+      speciesId: updated.speciesId || entry.speciesId,
+      speciesName: updated.speciesName || entry.speciesName,
+      nickname: updated.nickname || entry.nickname,
+      level: updated.level,
+      hp: updated.hp,
+      maxHp: updated.maxHp,
+      rawBase64: bytesToBase64(restoredPartnerBytes)
+    });
+  }
+  return updates;
+}
+
 function popcountByte(b) {
   let x = b & 0xff;
   let c = 0;
@@ -379,10 +499,27 @@ function isThumbRomPtr(ptr) {
  *  - Quando apenas `[2]` muda, é a vez do Slot 1 (Direita = Parceiro).
  *  - Quando ambos coincidem com o idle, animações ou diálogos estão rodando (`slot: -1`).
  */
-export function detectDoubleBattleControllerTurn(readU32, gameVersion = 'emerald', trackerState = {}) {
+export function detectDoubleBattleControllerTurn(readU32, gameVersion = 'emerald', trackerState = {}, readBlock = null) {
   if (typeof readU32 !== 'function') {
     return { detected: false, slot: -1 };
   }
+
+  const verifyIdleQuadFromView = (dv, offset) => {
+    const f0 = dv.getUint32(offset, true);
+    const f1 = dv.getUint32(offset + 4, true);
+    const f2 = dv.getUint32(offset + 8, true);
+    const f3 = dv.getUint32(offset + 12, true);
+    if (
+      isThumbRomPtr(f0) &&
+      isThumbRomPtr(f1) &&
+      f0 === f2 &&
+      f1 === f3 &&
+      f0 !== f1
+    ) {
+      return { playerIdleFunc: f0, oppIdleFunc: f1 };
+    }
+    return null;
+  };
 
   const verifyIdleQuad = (addr) => {
     const f0 = readU32(addr);
@@ -403,9 +540,11 @@ export function detectDoubleBattleControllerTurn(readU32, gameVersion = 'emerald
 
   if (!trackerState.controllerFuncsAddr) {
     const priorityCandidates =
-      gameVersion === 'firered'
-        ? [0x03004fe0, 0x03004fdc, 0x03004fe4, 0x03004fd8, 0x03004fe8]
-        : [0x03005d60, 0x03005d64, 0x03005d68, 0x03005d5c, 0x03005d6c, 0x03005d70, 0x03005d74];
+      gameVersion === 'firered_slnet'
+        ? [0x03006e30, 0x03006e2c, 0x03006e34, 0x03006e28, 0x03006e38, 0x03006e24, 0x03006e3c, 0x03006e40, 0x03006e20]
+        : gameVersion === 'firered'
+          ? [0x03004fe0, 0x03004fdc, 0x03004fe4, 0x03004fd8, 0x03004fe8]
+          : [0x03005d60, 0x03005d64, 0x03005d68, 0x03005d5c, 0x03005d6c, 0x03005d70, 0x03005d74];
 
     let found = null;
     for (const cand of priorityCandidates) {
@@ -414,9 +553,36 @@ export function detectDoubleBattleControllerTurn(readU32, gameVersion = 'emerald
     }
 
     if (!found) {
-      for (let addr = 0x03004800; addr <= 0x03006800; addr += 4) {
-        found = verifyIdleQuad(addr);
-        if (found) break;
+      const now = Date.now();
+      if (trackerState._nextFullScanAt && now < trackerState._nextFullScanAt) {
+        return { detected: false, slot: -1 };
+      }
+      trackerState._nextFullScanAt = now + 350;
+
+      const iwram = typeof readBlock === 'function' ? readBlock(0x03000000, 0x8000) : null;
+      if (iwram && iwram.length >= 0x8000) {
+        const dv = new DataView(iwram.buffer, iwram.byteOffset, iwram.byteLength);
+        for (let off = 0x4000; off <= 0x7ff0; off += 4) {
+          const hit = verifyIdleQuadFromView(dv, off);
+          if (hit) {
+            found = { addr: 0x03000000 + off, ...hit };
+            break;
+          }
+        }
+        if (!found) {
+          for (let off = 0; off < 0x4000; off += 4) {
+            const hit = verifyIdleQuadFromView(dv, off);
+            if (hit) {
+              found = { addr: 0x03000000 + off, ...hit };
+              break;
+            }
+          }
+        }
+      } else {
+        for (let addr = 0x03004800; addr <= 0x03007ff0; addr += 4) {
+          found = verifyIdleQuad(addr);
+          if (found) break;
+        }
       }
     }
 
@@ -424,6 +590,7 @@ export function detectDoubleBattleControllerTurn(readU32, gameVersion = 'emerald
       trackerState.controllerFuncsAddr = found.addr;
       trackerState.playerIdleFunc = found.playerIdleFunc;
       trackerState.oppIdleFunc = found.oppIdleFunc;
+      trackerState._nextFullScanAt = 0;
     } else {
       return { detected: false, slot: -1 };
     }

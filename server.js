@@ -2652,6 +2652,33 @@ wss.on('connection', (ws) => {
       const partner = room.players.find((p) => p.id !== player.id);
       if (!partner) return;
 
+      const existing = room.storyCoop.activeBattle;
+      if (existing && existing.leaderId !== player.id && room.players.some((p) => p.id === existing.leaderId && p.connected)) {
+        sendJson(ws, {
+          type: 'COOP_BATTLE_STARTED',
+          leaderId: existing.leaderId,
+          leaderName: existing.leaderName,
+          partnerId: existing.partnerId,
+          partnerName: existing.partnerName,
+          leftPlayerId: existing.leftPlayerId,
+          leftName: existing.leftName,
+          rightPlayerId: existing.rightPlayerId,
+          rightName: existing.rightName,
+          leaderMons: existing.leaderMons,
+          partnerMons: existing.partnerMons,
+          activeTurnSlot: existing.activeTurnSlot
+        });
+        return;
+      }
+
+      const leftPlayerId =
+        msg.leftPlayerId === partner.id || msg.leftPlayerId === player.id
+          ? msg.leftPlayerId
+          : player.id;
+      const rightPlayerId = leftPlayerId === player.id ? partner.id : player.id;
+      const leftName = leftPlayerId === player.id ? player.name : partner.name;
+      const rightName = rightPlayerId === player.id ? player.name : partner.name;
+
       const leaderMons = sanitizeCoopMonPreviewList(msg.leaderMons);
       const partnerMons = sanitizeCoopMonPreviewList(msg.partnerMons);
       room.storyCoop.doubleBattleActive = true;
@@ -2663,6 +2690,10 @@ wss.on('connection', (ws) => {
         leaderName: player.name,
         partnerId: partner.id,
         partnerName: partner.name,
+        leftPlayerId,
+        leftName,
+        rightPlayerId,
+        rightName,
         activeTurnSlot: -1,
         startedAt: Date.now(),
         leaderMons,
@@ -2676,8 +2707,13 @@ wss.on('connection', (ws) => {
           leaderName: player.name,
           partnerId: partner.id,
           partnerName: partner.name,
+          leftPlayerId,
+          leftName,
+          rightPlayerId,
+          rightName,
           leaderMons,
-          partnerMons
+          partnerMons,
+          activeTurnSlot: -1
         });
       }
       addAudit(room, 'LINK', `${player.name} e ${partner.name} entraram em Batalha em Dupla Co-op!`);
@@ -2699,6 +2735,10 @@ wss.on('connection', (ws) => {
         slot: nextSlot,
         leaderId: ab.leaderId,
         partnerId: ab.partnerId,
+        leftPlayerId: ab.leftPlayerId,
+        leftName: ab.leftName,
+        rightPlayerId: ab.rightPlayerId,
+        rightName: ab.rightName,
         battleControlMode: room.storyCoop.battleControlMode || 'auto'
       });
       for (const peer of room.players) {
@@ -2764,7 +2804,8 @@ wss.on('connection', (ws) => {
       if (!state || !ALLOWED_COOP_BUTTONS.has(button)) return;
 
       const mode = room.storyCoop.battleControlMode || 'auto';
-      const allowed = state === 'up' || mode === 'shared' || ab.activeTurnSlot === 1;
+      const partnerSlot = ab.partnerId === ab.rightPlayerId ? 1 : 0;
+      const allowed = state === 'up' || mode === 'shared' || ab.activeTurnSlot === partnerSlot;
       if (!allowed) return;
 
       const leaderPeer = room.players.find((p) => p.id === ab.leaderId && p.ws && p.ws.readyState === 1);
@@ -2784,6 +2825,7 @@ wss.on('connection', (ws) => {
       if (!isStoryCoopRoom(room) || room.console !== 'gba') return;
       if (!room.storyCoop) return;
       const ab = room.storyCoop.activeBattle;
+      if (ab && ab.leaderId !== player.id) return;
       const partnerId = ab?.partnerId || '';
       const partnerUpdates = sanitizeCoopRawPartySlots(msg.partnerUpdates);
 

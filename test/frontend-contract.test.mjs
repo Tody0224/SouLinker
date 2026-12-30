@@ -50,6 +50,8 @@ test('HTML contract preserves all GBA, Nintendo DS, Lobby, and Mobile MyBoy! con
     'gba-shell',
     'gba-screen',
     'coop-overlay',
+    'coop-battle-screen',
+    'coop-battle-turn-banner',
     'power-led',
     'rom-overlay',
     'select-rom-btn',

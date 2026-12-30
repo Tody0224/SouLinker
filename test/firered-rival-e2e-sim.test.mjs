@@ -14,6 +14,11 @@ import {
   encodeBase64Bytes
 } from '../public/js/emulator/soulinker-net-bridge.js';
 import { GEN3_OFFSETS, Gen3MemoryMonitor } from '../public/js/emulator/gen3-memory.js';
+import {
+  buildSlNetBattleJoinPacket,
+  detectDoubleBattleControllerTurn,
+  extractSlNetPartnerUpdates
+} from '../public/js/emulator/gen3-coop-battle.js';
 import { MgbaBridge, isFireRedSlNetRom } from '../public/js/emulator/mgba-bridge.js';
 import { encodeGbaString } from '../public/js/data/routes-gen3.js';
 
@@ -551,6 +556,219 @@ test('E2E 2-user FireRed Online Co-op simulation: Lobby -> Pallet/Oaks Lab -> St
     p2Net.tick(1700);
     assert.equal(p1Net.isInCoopBattle(), false);
     assert.equal(p2Net.isInCoopBattle(), false);
+  } finally {
+    ws1.close();
+    ws2.close();
+  }
+});
+
+test('Single-Truth FireRed SLNET 2v2 E2E: Guest initiates Rival fight -> local BATTLE_JOIN + PARTNER_ONLINE=0 + Host=Left/Guest=Right + post-battle EXP/flags sync', async (t) => {
+  await serverApi.readyPromise;
+  const addr = serverApi.server.address();
+  const baseWs = `ws://127.0.0.1:${addr.port}`;
+
+  const p1Core = createFireRedSlNetHeapPlayer({ otId: 0x1111, gender: 0 });
+  const p2Core = createFireRedSlNetHeapPlayer({ otId: 0x2222, gender: 1 });
+  const p1Mon = new Gen3MemoryMonitor(p1Core.bridge, 'firered_slnet');
+  const p2Mon = new Gen3MemoryMonitor(p2Core.bridge, 'firered_slnet');
+
+  const ws1 = await connectWs(baseWs);
+  const ws2 = await connectWs(baseWs);
+
+  try {
+    ws1.send(JSON.stringify({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'host-sus',
+      playerName: 'sus',
+      console: 'gba',
+      format: 'coop2_story',
+      gameVersion: 'firered',
+      rules: { forceSetMode: true }
+    }));
+    const r1 = await ws1.nextMessage((m) => m.type === 'ROOM_STATE');
+    const roomId = r1.room.id;
+
+    ws2.send(JSON.stringify({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      roomId,
+      playerId: 'guest-pilk',
+      playerName: 'pilk',
+      console: 'gba',
+      format: 'coop2_story',
+      gameVersion: 'firered',
+      rules: { forceSetMode: true }
+    }));
+    await ws2.nextMessage((m) => m.type === 'ROOM_STATE');
+
+    // Give Host Squirtle (Lv.5) & Guest Bulbasaur (Lv.5)
+    const squirtle = buildGen3Mon({ species: 7, level: 5, nickname: 'Gabriel', pid: 0x30405060, otId: 0x1111, hp: 20, maxHp: 20 });
+    const bulbasaur = buildGen3Mon({ species: 1, level: 5, nickname: 'Gabriel', pid: 0x40506070, otId: 0x2222, hp: 19, maxHp: 19 });
+    p1Core.setCoords(4, 3, 5, 7, 1, 0, 0, 1);
+    p2Core.setCoords(4, 3, 6, 7, 1, 0, 0, 1);
+    p1Core.setParty([squirtle]);
+    p2Core.setParty([bulbasaur]);
+
+    // Host syncs raw party to server -> Guest receives PARTNER_PARTY_SYNC
+    const p1Raw = p1Mon.readRawParty();
+    ws1.send(JSON.stringify({
+      type: 'COOP_PARTY_SYNC',
+      slots: p1Raw.slots.map((s) => ({
+        originalIndex: s.originalIndex,
+        pid: s.pid,
+        otId: s.otId,
+        speciesId: s.speciesId,
+        speciesName: s.speciesName,
+        nickname: s.nickname,
+        level: s.level,
+        hp: s.hp,
+        maxHp: s.maxHp,
+        rawBase64: s.rawBase64
+      }))
+    }));
+    const partyMsg = await ws2.nextMessage((m) => m.type === 'PARTNER_PARTY_SYNC');
+    assert.equal(partyMsg.slots.length, 1);
+    assert.equal(partyMsg.slots[0].speciesName, 'Squirtle');
+
+    // Setup SLNET bridge on Guest with Single-Truth interception
+    const guestForwardedNet = [];
+    const p2Net = new SouLinkerNetBridge({
+      bridge: p2Core.bridge,
+      onSendPacket: (framed) => {
+        if (framed[0] === SLNET_PKT.BATTLE_WAIT_OPEN) {
+          const built = buildSlNetBattleJoinPacket({
+            partySlots: partyMsg.slots,
+            localOtId: 0x2222,
+            partnerName: 'sus',
+            trainerId: TRAINER_RIVAL_OAKS_LAB_SQUIRTLE
+          });
+          assert.ok(built);
+          assert.equal(built.framedBytes.length, 324);
+          p2Net.injectLocalRxPacket(built.framedBytes);
+          return;
+        }
+        guestForwardedNet.push(framed);
+      }
+    });
+    p2Net.setLinkState({ connected: true, localSlot: 1, partnerOnline: true });
+
+    // Guest talks to Rival -> ROM pushes BATTLE_WAIT_OPEN
+    const waitPayload = new Uint8Array(332);
+    new DataView(waitPayload.buffer).setUint16(4, TRAINER_RIVAL_OAKS_LAB_SQUIRTLE, true);
+    p2Core.enqueueTxPacket(SLNET_PKT.BATTLE_WAIT_OPEN, waitPayload);
+    p2Net.tick(2000);
+
+    // Must NOT forward BATTLE_WAIT_OPEN over WS, and MUST inject BATTLE_JOIN locally into Guest RX ring!
+    assert.equal(guestForwardedNet.length, 0);
+    const localJoinRx = p2Core.popRxPacket();
+    assert.ok(localJoinRx);
+    assert.equal(localJoinRx.type, SLNET_PKT.BATTLE_JOIN);
+    assert.equal(localJoinRx.payload.length, 320);
+
+    // Guest's ROM launches the SINGLE 2v2 battle ([Host Squirtle, Guest Bulbasaur]) and enters IN_BATTLE (state=2)
+    p2Core.setCoords(4, 3, 6, 7, 1, 2, TRAINER_RIVAL_OAKS_LAB_SQUIRTLE, 2);
+    p2Core.setBattleState({ active: true, battleFlags: BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLE });
+    p2Net.tick(2050);
+    assert.equal(p2Net.isInCoopBattle(), true);
+
+    // Single-Truth marks PARTNER_ONLINE = 0 inside mailbox so ROM drops remote wait & runs without move-select freeze
+    p2Net.setSingleTruthBattle(true);
+    const mbOnline = p2Core.heap[p2Core.ewramBase + p2Core.mbOff + SLNET_OFF.PARTNER_ONLINE];
+    assert.equal(mbOnline, 0);
+
+    // Guest announces COOP_BATTLE_START with Host = Left (slot 0), Guest = Right (slot 1)
+    ws2.send(JSON.stringify({
+      type: 'COOP_BATTLE_START',
+      leftPlayerId: 'host-sus',
+      rightPlayerId: 'guest-pilk',
+      leaderMons: [{ speciesName: 'Bulbasaur', level: 5 }],
+      partnerMons: [{ speciesName: 'Squirtle', level: 5 }]
+    }));
+    const startedOnHost = await ws1.nextMessage((m) => m.type === 'COOP_BATTLE_STARTED');
+    assert.equal(startedOnHost.leaderId, 'guest-pilk');
+    assert.equal(startedOnHost.leftPlayerId, 'host-sus');
+    assert.equal(startedOnHost.rightPlayerId, 'guest-pilk');
+
+    // Verify firered_slnet IWRAM gBattlerControllerFuncs detection works in O(1) at 0x03006E30 (and bulk scan fallback)
+    const ctrlAddr = 0x03006e30;
+    const ctrlIwramOff = ctrlAddr & 0x7fff;
+    const P_IDLE = 0x08057001;
+    const E_IDLE = 0x08059001;
+    const P_CHOOSE = 0x08057225;
+    p2Core.hv.setUint32(p2Core.iwramBase + ctrlIwramOff + 0, P_IDLE, true);
+    p2Core.hv.setUint32(p2Core.iwramBase + ctrlIwramOff + 4, E_IDLE, true);
+    p2Core.hv.setUint32(p2Core.iwramBase + ctrlIwramOff + 8, P_IDLE, true);
+    p2Core.hv.setUint32(p2Core.iwramBase + ctrlIwramOff + 12, E_IDLE, true);
+    const tracker = {};
+    let turn = p2Mon.detectDoubleBattleTurn(tracker);
+    assert.equal(turn.detected, true);
+    assert.equal(turn.addr, ctrlAddr);
+    assert.equal(turn.slot, -1);
+
+    // Slot 0 turn (Left = Host Squirtle): Host can send COOP_BATTLE_INPUT -> Guest receives COOP_BATTLE_REMOTE_INPUT
+    p2Core.hv.setUint32(p2Core.iwramBase + ctrlIwramOff + 0, P_CHOOSE, true);
+    turn = p2Mon.detectDoubleBattleTurn(tracker);
+    assert.equal(turn.slot, 0);
+    ws2.send(JSON.stringify({ type: 'COOP_BATTLE_TURN', slot: 0 }));
+    await ws1.nextMessage((m) => m.type === 'COOP_BATTLE_TURN_UPDATE' && m.slot === 0);
+
+    ws1.send(JSON.stringify({ type: 'COOP_BATTLE_INPUT', button: 'A', state: 'down' }));
+    const remoteInput = await ws2.nextMessage((m) => m.type === 'COOP_BATTLE_REMOTE_INPUT');
+    assert.equal(remoteInput.button, 'A');
+    assert.equal(remoteInput.fromPlayerId, 'host-sus');
+
+    // Also test bulk readBlock relocation detection for firered_slnet if moved in IWRAM
+    const relocatedAddr = 0x03007200;
+    const relMap = new Uint8Array(0x8000);
+    const rdv = new DataView(relMap.buffer);
+    rdv.setUint32(0x7200 + 0, P_IDLE, true);
+    rdv.setUint32(0x7200 + 4, E_IDLE, true);
+    rdv.setUint32(0x7200 + 8, P_IDLE, true);
+    rdv.setUint32(0x7200 + 12, E_IDLE, true);
+    let u32Reads = 0;
+    let blkReads = 0;
+    const relTurn = detectDoubleBattleControllerTurn(
+      (a) => { u32Reads++; return rdv.getUint32(a & 0x7fff, true); },
+      'firered_slnet',
+      {},
+      (a, l) => { blkReads++; return relMap.subarray(0, l); }
+    );
+    assert.equal(relTurn.detected, true);
+    assert.equal(relTurn.addr, relocatedAddr);
+    assert.equal(blkReads, 1);
+    assert.ok(u32Reads <= 40, 'Should NOT run 2048 individual readU32 calls when readBlock is provided');
+
+    // Battle ends: snapshot Host's Squirtle (now damaged HP=14, Lv.6) BEFORE ROM restores party, extract & sync back
+    const postSquirtleReenc = buildGen3Mon({ species: 7, level: 6, nickname: 'Gabriel', pid: 0x30405060, otId: 0x2222, hp: 14, maxHp: 22 });
+    const latestSlots = new Map([[0x30405060, { rawBytes: postSquirtleReenc, pid: 0x30405060, otId: 0x2222, level: 6, hp: 14, maxHp: 22 }]]);
+    const builtJoin = buildSlNetBattleJoinPacket({ partySlots: partyMsg.slots, localOtId: 0x2222, partnerName: 'sus', trainerId: TRAINER_RIVAL_OAKS_LAB_SQUIRTLE });
+    const partnerUpdates = extractSlNetPartnerUpdates(latestSlots, builtJoin.entries);
+    assert.equal(partnerUpdates.length, 1);
+    assert.equal(partnerUpdates[0].originalOtId, 0x1111);
+    assert.equal(partnerUpdates[0].level, 6);
+    assert.equal(partnerUpdates[0].hp, 14);
+
+    p2Net.setSingleTruthBattle(false);
+    assert.equal(p2Core.heap[p2Core.ewramBase + p2Core.mbOff + SLNET_OFF.PARTNER_ONLINE], 1);
+
+    ws2.send(JSON.stringify({ type: 'COOP_BATTLE_END', partnerUpdates }));
+    const syncBack = await ws1.nextMessage((m) => m.type === 'COOP_BATTLE_SYNC_BACK');
+    const applied = p1Mon.applyPartnerBattleUpdates(syncBack.partnerUpdates);
+    assert.equal(applied, 1);
+    const updatedHostParty = p1Mon.readParty();
+    assert.equal(updatedHostParty[0].level, 6);
+    assert.equal(updatedHostParty[0].hp, 14);
+
+    // Post-battle Trainer Flags sync even though battleTypeFlags retains stale bits after battle!
+    p1Core.setBattleState({ active: false, battleFlags: BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLE, outcome: 1 });
+    const flagBytes = new Uint8Array(96);
+    flagBytes[40] = 0x40;
+    const wroteFlags = p1Mon.writeStoryProgressFlags(flagBytes, 0x01);
+    assert.equal(wroteFlags, true);
+    const readBackFlags = p1Mon.readStoryProgressFlags();
+    assert.equal(readBackFlags.trainerFlags[40] & 0x40, 0x40);
+    assert.equal(readBackFlags.badgeMask & 0x01, 0x01);
   } finally {
     ws1.close();
     ws2.close();

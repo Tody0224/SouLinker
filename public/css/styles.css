@@ -3232,17 +3232,18 @@ select option {
 
 .coop-battle-turn-banner {
   position: absolute;
-  left: 8px;
-  right: 8px;
-  top: 8px;
+  right: 72px;
+  top: 6px;
+  width: max-content;
+  max-width: 40%;
   z-index: 8;
-  padding: 4px 9px;
+  padding: 2px 10px;
   border-radius: 6px;
   background: rgba(8, 10, 18, 0.88);
   border: 1px solid rgba(56, 200, 232, 0.52);
   color: #f0f2f5;
   font-family: var(--font-mono);
-  font-size: 10.5px;
+  font-size: 10px;
   font-weight: 700;
   text-align: center;
   white-space: nowrap;
@@ -3251,13 +3252,15 @@ select option {
   pointer-events: none;
 }
 
-.coop-battle-turn-banner.is-my-turn {
+.coop-battle-turn-banner.is-my-turn,
+.coop-battle-turn-banner.turn-my {
   background: rgba(6, 78, 59, 0.92);
   border-color: #34d399;
   color: #ecfdf5;
 }
 
-.coop-battle-turn-banner.is-partner-turn {
+.coop-battle-turn-banner.is-partner-turn,
+.coop-battle-turn-banner.turn-partner {
   background: rgba(30, 27, 75, 0.9);
   border-color: rgba(167, 139, 250, 0.65);
   color: #e0e7ff;

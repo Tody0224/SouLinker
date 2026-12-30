@@ -125,6 +125,9 @@ export class SouLinkerNetBridge {
     this._scanCooldown = 0;
     this.localState = 0;
     this.localTrainerId = 0;
+    this.singleTruthBattle = false;
+    this._lastWrittenHdrSig = '';
+    this._lastHdrWriteAt = 0;
   }
 
   reset() {
@@ -137,13 +140,23 @@ export class SouLinkerNetBridge {
     this._scanCooldown = 0;
     this.localState = 0;
     this.localTrainerId = 0;
+    this.singleTruthBattle = false;
+    this._lastWrittenHdrSig = '';
+    this._lastHdrWriteAt = 0;
   }
 
   isInCoopBattle() {
     return Boolean(this.detected && this.localState === 2);
   }
 
-  setLinkState({ connected, localSlot, partnerOnline, rttMs, flags } = {}) {
+  setSingleTruthBattle(enabled) {
+    const next = Boolean(enabled);
+    if (this.singleTruthBattle === next) return;
+    this.singleTruthBattle = next;
+    this._writeHeaderStatus(true);
+  }
+
+  setLinkState({ connected, localSlot, partnerOnline, rttMs, flags, skipWrite = false } = {}) {
     if (typeof connected === 'boolean') this.connected = connected;
     if (typeof localSlot === 'number') this.localSlot = localSlot & 0xff;
     if (typeof partnerOnline === 'boolean') this.partnerOnline = partnerOnline;
@@ -151,7 +164,9 @@ export class SouLinkerNetBridge {
       this.rttMs = Math.max(0, Math.min(65535, Math.round(rttMs)));
     }
     if (typeof flags === 'number') this.flags = flags & 0xffff;
-    this._writeHeaderStatus();
+    if (!skipWrite) {
+      this._writeHeaderStatus();
+    }
   }
 
   discoverMailbox() {
@@ -172,7 +187,7 @@ export class SouLinkerNetBridge {
     if (off >= 0) {
       this.mailboxAddr = GBA_EWRAM_BASE + off;
       this.detected = true;
-      this._writeHeaderStatus();
+      this._writeHeaderStatus(true);
       if (this._lastPartnerPoseBytes) {
         this.bridge.writeBytes(this.mailboxAddr + SLNET_OFF.PARTNER_POSE, this._lastPartnerPoseBytes);
       }
@@ -184,17 +199,24 @@ export class SouLinkerNetBridge {
     return false;
   }
 
-  _writeHeaderStatus() {
+  _writeHeaderStatus(force = false, nowMs = Date.now()) {
     if (!this.bridge || !this.mailboxAddr) return;
+    const effectivePartnerOnline = this.singleTruthBattle ? false : this.partnerOnline;
     const buf = new Uint8Array(8);
     buf[0] = this.connected ? 1 : 0;
     buf[1] = this.localSlot & 0xff;
-    buf[2] = this.partnerOnline ? 1 : 0;
-    buf[3] = this.partnerOnline ? 1 : 0;
+    buf[2] = effectivePartnerOnline ? 1 : 0;
+    buf[3] = effectivePartnerOnline ? 1 : 0;
     buf[4] = this.rttMs & 0xff;
     buf[5] = (this.rttMs >> 8) & 0xff;
     buf[6] = this.flags & 0xff;
     buf[7] = (this.flags >> 8) & 0xff;
+    const sig = `${buf[0]}:${buf[1]}:${buf[2]}:${buf[4]}:${buf[5]}:${buf[6]}:${buf[7]}`;
+    if (!force && sig === this._lastWrittenHdrSig && nowMs - this._lastHdrWriteAt < 500) {
+      return;
+    }
+    this._lastWrittenHdrSig = sig;
+    this._lastHdrWriteAt = nowMs;
     this.bridge.writeBytes(this.mailboxAddr + SLNET_OFF.CONNECTED, buf);
   }
 
@@ -217,6 +239,10 @@ export class SouLinkerNetBridge {
     this._pendingRxQueue.push(copy);
     this._flushRxQueue();
     return true;
+  }
+
+  injectLocalRxPacket(framedBytes) {
+    return this.receivePartnerPacket(framedBytes);
   }
 
   _flushRxQueue() {
@@ -302,7 +328,7 @@ export class SouLinkerNetBridge {
       if (!this.discoverMailbox()) return false;
     }
 
-    this._writeHeaderStatus();
+    this._writeHeaderStatus(false, nowMs);
     this._flushRxQueue();
     this._drainTxQueue();
 

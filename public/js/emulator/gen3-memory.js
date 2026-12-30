@@ -1024,7 +1024,7 @@ export class Gen3MemoryMonitor {
    */
   writeStoryProgressFlags(trainerFlags, badgeMask) {
     if (!this.bridge.isReady()) return false;
-    if (this.readU32(this.offsets.battleTypeFlags) !== 0) return false;
+    if (this.isInActiveBattle()) return false;
     const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
     if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return false;
 
@@ -1066,7 +1066,12 @@ export class Gen3MemoryMonitor {
     if (!this.bridge.isReady()) return { detected: false, slot: -1 };
     const battleFlags = this.readU32(this.offsets.battleTypeFlags);
     if ((battleFlags & 0x0001) === 0) return { detected: false, slot: -1 };
-    return detectDoubleBattleControllerTurn((addr) => this.readU32(addr), this.gameVersion, trackerState);
+    return detectDoubleBattleControllerTurn(
+      (addr) => this.readU32(addr),
+      this.gameVersion,
+      trackerState,
+      (addr, len) => this.bridge.readBytes(addr, len)
+    );
   }
 
   enforceFastText() {
@@ -1348,9 +1353,9 @@ export class Gen3MemoryMonitor {
       }
     }
 
-    // Varre o PC a cada 5 ticks (~3.75s) para capturar envios à Box e Releases sem pesar no frame
+    // Varre o PC fora de batalha a cada 5 ticks (~3.75s) para capturar envios à Box e Releases sem pesar no combate
     this.pcScanCounter = (this.pcScanCounter + 1) % 5;
-    const shouldScanPc = this.pcScanCounter === 0 && (party.length >= 6 || this.pendingReleasePids.size > 0);
+    const shouldScanPc = !inBattle && this.pcScanCounter === 0 && (party.length >= 6 || this.pendingReleasePids.size > 0);
     const boxedMons = shouldScanPc ? this.readPcBoxes() : [];
 
     const activePids = new Set();

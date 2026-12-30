@@ -16,6 +16,7 @@ import { Link4HostController } from './emulator/link4-host.js';
 import { Link4GuestController } from './emulator/link4-guest.js';
 import { loadGuestSaveFromStorage } from './emulator/link4-protocol.js';
 import {
+  SLNET_PKT,
   SouLinkerNetBridge,
   decodeBase64Bytes,
   encodeBase64Bytes
@@ -36,8 +37,10 @@ import {
 } from './emulator/rom-randomizer.js';
 import {
   buildCoopMergedParty,
+  buildSlNetBattleJoinPacket,
   bytesToHex,
   extractCoopBattleResults,
+  extractSlNetPartnerUpdates,
   hexToBytes,
   mergeStoryProgressFlags
 } from './emulator/gen3-coop-battle.js';
@@ -188,6 +191,22 @@ class SoulLinkApp {
     this._coopBattleImg = new Image();
     this._coopBattleCtx = null;
     this._coopBattleSeq = 0;
+    this._slNetPendingLeaderStart = null;
+    this._slNetBattleManifest = null;
+    this._slNetBattleLatestPartnerSlots = new Map();
+    this._coopBattleIsSlNet = false;
+    this._coopBattleLeftPlayerId = '';
+    this._coopBattleRightPlayerId = '';
+    this._coopBattleImg.onload = () => {
+      const battleCanvas = document.getElementById('coop-battle-screen');
+      if (!battleCanvas || !this._coopBattleActiveAsPartner) return;
+      if (!this._coopBattleCtx) {
+        this._coopBattleCtx = battleCanvas.getContext('2d');
+      }
+      if (!this._coopBattleCtx) return;
+      this._coopBattleCtx.imageSmoothingEnabled = false;
+      this._coopBattleCtx.drawImage(this._coopBattleImg, 0, 0, battleCanvas.width || 240, battleCanvas.height || 160);
+    };
     this._reapplyingRandomizer = false;
     this._editFormDirty = false;
     this._editSaveTimer = null;
@@ -383,9 +402,24 @@ class SoulLinkApp {
         }
       },
       onSlNetPkt: (msg) => {
-        if (this.slNetBridge && typeof msg?.pkt === 'string') {
-          this.slNetBridge.receivePartnerPacket(decodeBase64Bytes(msg.pkt));
+        if (!this.slNetBridge || typeof msg?.pkt !== 'string') return;
+        const raw = decodeBase64Bytes(msg.pkt);
+        if (!raw || raw.length < 4) return;
+        const pktType = raw[0];
+        if (
+          this.isGbaDualStoryCoop() &&
+          (this._coopBattleActiveAsLeader ||
+            this._coopBattleActiveAsPartner ||
+            this._slNetPendingLeaderStart ||
+            (this.partnerRawParty?.slots?.length > 0 &&
+              (pktType === SLNET_PKT.BATTLE_WAIT_OPEN ||
+                pktType === SLNET_PKT.BATTLE_JOIN ||
+                pktType === SLNET_PKT.BATTLE_ACTION ||
+                pktType === SLNET_PKT.BATTLE_SWITCH_IN)))
+        ) {
+          return;
         }
+        this.slNetBridge.receivePartnerPacket(raw);
       },
       onError: (msg, code) => {
         if (
@@ -474,7 +508,29 @@ class SoulLinkApp {
         });
       },
       onSendPacket: (framedBytes) => {
-        if (!this.room || !this.socket?.connected) return;
+        if (!this.room || !this.socket?.connected || !framedBytes || framedBytes.length < 4) return;
+        const pktType = framedBytes[0];
+        if (this.isGbaDualStoryCoop()) {
+          if (pktType === SLNET_PKT.BATTLE_WAIT_OPEN && !this._coopBattleActiveAsLeader && !this._coopBattleActiveAsPartner) {
+            if (this._tryInterceptSlNetWaitOpen(framedBytes)) {
+              return;
+            }
+          }
+          if (
+            (this._coopBattleActiveAsLeader && this._coopBattleIsSlNet) ||
+            this._slNetPendingLeaderStart
+          ) {
+            if (
+              pktType === SLNET_PKT.BATTLE_WAIT_OPEN ||
+              pktType === SLNET_PKT.BATTLE_JOIN ||
+              pktType === SLNET_PKT.BATTLE_ACTION ||
+              pktType === SLNET_PKT.BATTLE_SWITCH_IN ||
+              pktType === SLNET_PKT.BATTLE_END
+            ) {
+              return;
+            }
+          }
+        }
         this.socket.send({
           type: 'SLNET_PKT',
           pkt: encodeBase64Bytes(framedBytes)
@@ -486,6 +542,8 @@ class SoulLinkApp {
           this.bridge.preferredGameVersion = 'firered_slnet';
           this.syncCoopOverlayVisibility();
           this.renderRightPanel();
+          this._syncLocalRawPartyToServer();
+          this._syncLocalStoryProgressToServer();
           this.showToast('FireRed Co-op (SLNET) detectado! Sincronia nativa PokeMMO ativa.', 'info');
         }
       }
@@ -498,17 +556,111 @@ class SoulLinkApp {
     window.addEventListener('pagehide', () => this.dispose());
   }
 
+  _tryInterceptSlNetWaitOpen(framedBytes) {
+    if (!this.isGbaDualStoryCoop() || !this.bridge?.isReady()) return false;
+    if (this._coopBattleActiveAsLeader || this._coopBattleActiveAsPartner) return true;
+    if (this.room?.storyCoop?.activeBattle && this.room.storyCoop.activeBattle.leaderId !== this.playerId) {
+      return true;
+    }
+
+    const partnerOnline = (this.room?.players || []).some((p) => p.id !== this.playerId && p.connected);
+    if (!partnerOnline || !this.partnerRawParty?.slots?.length) return false;
+
+    const rawLocal = this.monitor.readRawParty();
+    if (!rawLocal?.slots?.length) return false;
+
+    const battleKind = framedBytes.length > 4 ? framedBytes[4] : 0;
+    const trainerId = framedBytes.length >= 10 ? (framedBytes[8] | (framedBytes[9] << 8)) : 0;
+
+    const me = this.getMe();
+    const hostPlayer = (this.room?.players || []).find((p) => p.isHost) || me;
+    const guestPlayer = (this.room?.players || []).find((p) => !p.isHost) || {
+      id: this.partnerRawParty.playerId,
+      name: this.partnerRawParty.playerName
+    };
+    const leftPlayerId = hostPlayer?.id || this.playerId;
+    const rightPlayerId = guestPlayer?.id || this.partnerRawParty.playerId || '';
+
+    const joinBuilt = buildSlNetBattleJoinPacket({
+      partySlots: this.partnerRawParty.slots,
+      localOtId: rawLocal.trainerId,
+      partnerName: this.partnerRawParty.playerName,
+      trainerId
+    });
+    if (!joinBuilt) return false;
+
+    const healthyLocal = rawLocal.slots.filter((s) => s.hp > 0);
+    const faintedLocal = rawLocal.slots.filter((s) => s.hp <= 0);
+    const localSummary = [...healthyLocal, ...faintedLocal].slice(0, 3).map((m) => ({
+      pid: m.pid,
+      speciesId: m.speciesId,
+      speciesName: m.speciesName,
+      nickname: m.nickname,
+      level: m.level,
+      hp: m.hp,
+      maxHp: m.maxHp
+    }));
+
+    this.monitor.setInjectedPartnerPids(joinBuilt.injectedPartnerPids);
+    this._slNetBattleManifest = {
+      entries: joinBuilt.entries,
+      injectedPartnerPids: joinBuilt.injectedPartnerPids
+    };
+    this._slNetBattleLatestPartnerSlots = new Map();
+    this._slNetPendingLeaderStart = {
+      battleKind,
+      trainerId,
+      leftPlayerId,
+      rightPlayerId,
+      summary: {
+        leaderMons: localSummary,
+        partnerMons: joinBuilt.summaryMons
+      },
+      createdAt: Date.now()
+    };
+
+    this.slNetBridge.injectLocalRxPacket(joinBuilt.framedBytes);
+    return true;
+  }
+
   tickSlNetBridge() {
     if (!this.slNetBridge || this.isNdsMode() || this.isLink4Active() || this.bridge?.linkCableActive) return;
     if (!this.bridge?.romLoaded || this.bridge.mode !== 'WASM') return;
+    if (this.isGbaDualStoryCoop() && this._coopBattleActiveAsPartner) return;
+
     const me = this.getMe();
     const partners = (this.room?.players || []).filter((p) => p.id !== this.playerId && p.connected);
     this.slNetBridge.setLinkState({
       connected: Boolean(this.socket?.connected && this.room),
       localSlot: me?.isHost ? 0 : 1,
-      partnerOnline: partners.length > 0
+      partnerOnline: partners.length > 0,
+      skipWrite: true
     });
     this.slNetBridge.tick();
+
+    if (!this.isGbaDualStoryCoop()) return;
+
+    if (this._slNetPendingLeaderStart) {
+      if (this.slNetBridge.isInCoopBattle() && !this._coopBattleActiveAsLeader) {
+        const pending = this._slNetPendingLeaderStart;
+        this._slNetPendingLeaderStart = null;
+        this.slNetBridge.setSingleTruthBattle(true);
+        this._startGbaCoopBattleAsLeader({
+          slNet: true,
+          leftPlayerId: pending.leftPlayerId,
+          rightPlayerId: pending.rightPlayerId,
+          summary: pending.summary
+        });
+      } else if (this.slNetBridge.localState === 0 && Date.now() - this._slNetPendingLeaderStart.createdAt > 1800) {
+        this._slNetPendingLeaderStart = null;
+        this._slNetBattleManifest = null;
+        this._slNetBattleLatestPartnerSlots.clear();
+        this.monitor.setInjectedPartnerPids([]);
+      }
+    } else if (this._coopBattleActiveAsLeader && this._coopBattleIsSlNet && !this.slNetBridge.isInCoopBattle()) {
+      this._finishGbaCoopBattleAsLeader({ aborted: false });
+      this.slNetBridge.setSingleTruthBattle(false);
+    }
   }
 
   _getAutoRejoinRoomId() {
@@ -2457,7 +2609,7 @@ class SoulLinkApp {
   }
 
   pollCoopPose() {
-    if (this.isNdsMode() || this.link4Guest?.active || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
+    if (this.isNdsMode() || this.link4Guest?.active || this._coopBattleActiveAsPartner || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
     const isLinkActive = Boolean(this.bridge.linkCableActive);
     if (!this._coopBattleActiveAsPartner && !isLinkActive) {
       const effectiveMemVersion =
@@ -2919,14 +3071,28 @@ class SoulLinkApp {
     return this.room?.storyCoop?.battleControlMode === 'shared' ? 'shared' : 'auto';
   }
 
+  _getMyGbaBattleSlot() {
+    const ab = this.room?.storyCoop?.activeBattle;
+    const rightId = ab?.rightPlayerId || this._coopBattleRightPlayerId || '';
+    const leftId = ab?.leftPlayerId || this._coopBattleLeftPlayerId || '';
+    if (rightId && rightId === this.playerId) return 1;
+    if (leftId && leftId === this.playerId) return 0;
+    if (this._coopBattleIsSlNet) {
+      return this.getMe()?.isHost ? 0 : 1;
+    }
+    return this._coopBattleActiveAsPartner ? 1 : 0;
+  }
+
   _applyGbaBattleInputGating() {
     if (!this.isGbaDualStoryCoop()) return;
     const mode = this._getGbaBattleControlMode();
+    const mySlot = this._getMyGbaBattleSlot();
+    const partnerSlot = mySlot === 0 ? 1 : 0;
 
     if (this._coopBattleActiveAsPartner) {
       this.bridge.onInputOverride = (btn, state) => {
         if (!this.socket?.connected) return;
-        const allowed = state === 'up' || mode === 'shared' || this._coopBattleTurnSlot === 1;
+        const allowed = state === 'up' || mode === 'shared' || this._coopBattleTurnSlot === mySlot;
         if (!allowed) return;
         this.socket.send({ type: 'COOP_BATTLE_INPUT', button: btn, state });
       };
@@ -2934,9 +3100,9 @@ class SoulLinkApp {
     }
 
     if (this._coopBattleActiveAsLeader) {
-      // No modo Auto-Turno, bloqueia comandos locais apenas quando for a vez do Pokémon da Direita (Parceiro).
-      // Em animações/diálogos (slot === -1) ou no slot 0 (Esquerda), o Líder controla normalmente.
-      const blockedForPartnerTurn = mode === 'auto' && this._coopBattleTurnSlot === 1;
+      // No modo Auto-Turno, bloqueia comandos locais apenas quando for a vez do slot do Parceiro.
+      // Em animações/diálogos (slot === -1) ou no próprio slot, controla normalmente.
+      const blockedForPartnerTurn = mode === 'auto' && this._coopBattleTurnSlot === partnerSlot;
       this.bridge.onInputOverride = blockedForPartnerTurn ? () => {} : null;
       return;
     }
@@ -2953,36 +3119,39 @@ class SoulLinkApp {
     const active = this.isGbaDualStoryCoop() && (this._coopBattleActiveAsLeader || this._coopBattleActiveAsPartner);
     if (!active) {
       banner.classList.add('hidden');
-      banner.classList.remove('turn-my', 'turn-partner', 'turn-shared');
+      banner.classList.remove('turn-my', 'turn-partner', 'turn-shared', 'is-my-turn', 'is-partner-turn');
       banner.textContent = '';
       return;
     }
 
     const mode = this._getGbaBattleControlMode();
     const ab = this.room?.storyCoop?.activeBattle;
+    const mySlot = this._getMyGbaBattleSlot();
     const leaderName = ab?.leaderName || (this._coopBattleActiveAsLeader ? (this.getMe()?.name || 'P1') : 'Líder');
     const partnerName = ab?.partnerName || (this._coopBattleActiveAsPartner ? (this.getMe()?.name || 'P2') : 'Parceiro');
+    const leftName = ab?.leftName || (mySlot === 0 ? (this.getMe()?.name || 'P1') : partnerName);
+    const rightName = ab?.rightName || (mySlot === 1 ? (this.getMe()?.name || 'P2') : partnerName);
 
-    banner.classList.remove('hidden', 'turn-my', 'turn-partner', 'turn-shared');
+    banner.classList.remove('hidden', 'turn-my', 'turn-partner', 'turn-shared', 'is-my-turn', 'is-partner-turn');
     if (mode === 'shared') {
       banner.classList.add('turn-shared');
-      banner.textContent = `Batalha 2v2 · Controle Livre (${leaderName} & ${partnerName})`;
+      banner.textContent = `Batalha 2v2 · Controle Livre (${leftName} & ${rightName})`;
       return;
     }
 
     const slot = this._coopBattleTurnSlot;
     if (slot === 0) {
-      const isMine = this._coopBattleActiveAsLeader;
-      banner.classList.add(isMine ? 'turn-my' : 'turn-partner');
+      const isMine = mySlot === 0;
+      banner.classList.add(isMine ? 'turn-my' : 'turn-partner', isMine ? 'is-my-turn' : 'is-partner-turn');
       banner.textContent = isMine
         ? 'Sua vez · Pokémon da Esquerda'
-        : `Vez de ${leaderName} · Esquerda`;
+        : `Vez de ${leftName} · Esquerda`;
     } else if (slot === 1) {
-      const isMine = this._coopBattleActiveAsPartner;
-      banner.classList.add(isMine ? 'turn-my' : 'turn-partner');
+      const isMine = mySlot === 1;
+      banner.classList.add(isMine ? 'turn-my' : 'turn-partner', isMine ? 'is-my-turn' : 'is-partner-turn');
       banner.textContent = isMine
         ? 'Sua vez · Pokémon da Direita'
-        : `Vez de ${partnerName} · Direita`;
+        : `Vez de ${rightName} · Direita`;
     } else {
       banner.classList.add('turn-shared');
       banner.textContent = this._coopBattleActiveAsLeader
@@ -3132,21 +3301,32 @@ class SoulLinkApp {
     return true;
   }
 
-  _startGbaCoopBattleAsLeader() {
-    if (!this._coopSquadArmed || this._coopBattleActiveAsLeader || !this._coopBattleManifest) return;
+  _startGbaCoopBattleAsLeader(opts = {}) {
+    const isSlNet = Boolean(opts?.slNet && this._slNetBattleManifest);
+    if (!isSlNet && (!this._coopSquadArmed || !this._coopBattleManifest)) return;
+    if (this._coopBattleActiveAsLeader) return;
+
     this._coopBattleActiveAsLeader = true;
+    this._coopBattleIsSlNet = isSlNet;
+    this._coopBattleLeftPlayerId = opts?.leftPlayerId || this.playerId;
+    this._coopBattleRightPlayerId = opts?.rightPlayerId || '';
+    if (opts?.summary) {
+      this._coopBattleSummary = opts.summary;
+    }
     this._coopBattleTurnTracker = {};
     this._coopBattleTurnSlot = -1;
     this._coopBattleSeq = 0;
 
     this.socket.send({
       type: 'COOP_BATTLE_START',
+      leftPlayerId: this._coopBattleLeftPlayerId,
+      rightPlayerId: this._coopBattleRightPlayerId,
       leaderMons: this._coopBattleSummary?.leaderMons || [],
       partnerMons: this._coopBattleSummary?.partnerMons || []
     });
 
     if (this._coopBattleLoopTimer) clearInterval(this._coopBattleLoopTimer);
-    this._coopBattleLoopTimer = setInterval(() => this._tickGbaCoopBattleLeader(), 62);
+    this._coopBattleLoopTimer = setInterval(() => this._tickGbaCoopBattleLeader(), 50);
 
     this.syncGbaDualCoopUi();
     this.updateCoopHudStatus();
@@ -3155,6 +3335,25 @@ class SoulLinkApp {
 
   _tickGbaCoopBattleLeader() {
     if (!this._coopBattleActiveAsLeader || !this.bridge.isReady() || !this.socket?.connected) return;
+
+    if (this._coopBattleIsSlNet) {
+      if (!this.slNetBridge?.isInCoopBattle()) {
+        this._finishGbaCoopBattleAsLeader({ aborted: false });
+        this.slNetBridge?.setSingleTruthBattle(false);
+        return;
+      }
+      if (this._slNetBattleManifest?.injectedPartnerPids?.length) {
+        const rawNow = this.monitor.readRawParty();
+        if (rawNow?.slots?.length) {
+          const pidSet = new Set(this._slNetBattleManifest.injectedPartnerPids);
+          for (const slot of rawNow.slots) {
+            if (slot && pidSet.has(slot.pid)) {
+              this._slNetBattleLatestPartnerSlots.set(slot.pid, slot);
+            }
+          }
+        }
+      }
+    }
 
     const turn = this.monitor.detectDoubleBattleTurn(this._coopBattleTurnTracker);
     if (turn.detected && turn.slot !== this._coopBattleTurnSlot) {
@@ -3169,7 +3368,7 @@ class SoulLinkApp {
 
     if (document.hidden || this.socket.getBufferedAmount() > 96 * 1024) return;
     const gbaCanvas = document.getElementById('gba-screen') || this.bridge.canvas;
-    const frame = this._encodeCanvasFrame(gbaCanvas, 240, 160, 0.74);
+    const frame = this._encodeCanvasFrame(gbaCanvas, 240, 160, 0.72);
     if (!frame) return;
     this._coopBattleSeq++;
     this.socket.send({
@@ -3185,17 +3384,41 @@ class SoulLinkApp {
       this._coopBattleLoopTimer = null;
     }
 
+    const isSlNet = this._coopBattleIsSlNet;
     const manifest = this._coopBattleManifest;
+    const slNetManifest = this._slNetBattleManifest;
+    const latestPartnerSlots = this._slNetBattleLatestPartnerSlots;
+
     this._coopBattleActiveAsLeader = false;
+    this._coopBattleIsSlNet = false;
     this._coopSquadArmed = false;
     this._coopBattleManifest = null;
+    this._slNetBattleManifest = null;
+    this._slNetPendingLeaderStart = null;
+    this._slNetBattleLatestPartnerSlots = new Map();
     this._coopBattleSummary = null;
+    this._coopBattleLeftPlayerId = '';
+    this._coopBattleRightPlayerId = '';
     this._coopBattleTurnSlot = -1;
     this._coopBattleTurnTracker = {};
+    this.slNetBridge?.setSingleTruthBattle(false);
     this.handleCoopReleaseAll();
 
     let partnerUpdates = [];
-    if (manifest && this.bridge.isReady()) {
+    if (isSlNet) {
+      if (!aborted && slNetManifest?.entries?.length) {
+        if (this.bridge.isReady()) {
+          const postRaw = this.monitor.readRawParty();
+          const pidSet = new Set(slNetManifest.injectedPartnerPids || []);
+          for (const slot of postRaw?.slots || []) {
+            if (slot && pidSet.has(slot.pid)) {
+              latestPartnerSlots.set(slot.pid, slot);
+            }
+          }
+        }
+        partnerUpdates = extractSlNetPartnerUpdates(latestPartnerSlots, slNetManifest.entries);
+      }
+    } else if (manifest && this.bridge.isReady()) {
       const postRaw = this.monitor.readRawParty();
       const extracted = extractCoopBattleResults(postRaw?.slots || [], manifest);
       if (extracted) {
@@ -3213,8 +3436,9 @@ class SoulLinkApp {
         type: 'COOP_BATTLE_END',
         partnerUpdates
       });
-      // Envia imediatamente as flags de treinadores derrotados e insígnias para o parceiro
+      // Envia imediatamente as flags de treinadores derrotados, insígnias e party atualizada para o parceiro
       setTimeout(() => this._syncLocalStoryProgressToServer({ force: true }), 250);
+      setTimeout(() => this._syncLocalRawPartyToServer(), 320);
     }
 
     this.syncGbaDualCoopUi();
@@ -3233,7 +3457,7 @@ class SoulLinkApp {
       clearInterval(this._coopBattleLoopTimer);
       this._coopBattleLoopTimer = null;
     }
-    if (restoreParty && this._coopBattleManifest && this.bridge?.isReady()) {
+    if (!this._coopBattleIsSlNet && restoreParty && this._coopBattleManifest && this.bridge?.isReady()) {
       const currentRaw = this.monitor.readRawParty();
       const restored = extractCoopBattleResults(currentRaw?.slots || [], this._coopBattleManifest);
       if (restored) {
@@ -3243,12 +3467,19 @@ class SoulLinkApp {
     if (this._coopBattleActiveAsPartner) {
       this.bridge?.resume();
     }
+    this.slNetBridge?.setSingleTruthBattle(false);
     this.monitor?.setInjectedPartnerPids([]);
     this._coopSquadArmed = false;
     this._coopBattleManifest = null;
+    this._slNetBattleManifest = null;
+    this._slNetPendingLeaderStart = null;
+    this._slNetBattleLatestPartnerSlots = new Map();
     this._coopBattleSummary = null;
     this._coopBattleActiveAsLeader = false;
     this._coopBattleActiveAsPartner = false;
+    this._coopBattleIsSlNet = false;
+    this._coopBattleLeftPlayerId = '';
+    this._coopBattleRightPlayerId = '';
     this._coopBattleTurnSlot = -1;
     this._coopBattleTurnTracker = {};
     if (notify && this.socket?.connected) {
@@ -3368,13 +3599,19 @@ class SoulLinkApp {
   handleCoopBattleStarted(msg) {
     if (!this.isGbaDualStoryCoop() || !msg || msg.leaderId === this.playerId) return;
 
-    // Se o parceiro também havia armado localmente, restaura sua equipe antes de pausar
-    if (this._coopSquadArmed) {
+    this._slNetPendingLeaderStart = null;
+    if (this._coopBattleActiveAsLeader) {
+      this._cleanupGbaCoopBattleLocal({ restoreParty: !this._coopBattleIsSlNet, notify: false });
+    } else if (this._coopSquadArmed) {
       this.disarmGbaCoopBattleSquad({ silent: true, notify: false });
     }
 
+    this.slNetBridge?.setSingleTruthBattle(false);
+    this._coopBattleIsSlNet = Boolean(this.slNetBridge?.detected || this.bridge?.isFireRedSlNet);
+    this._coopBattleLeftPlayerId = msg.leftPlayerId || msg.leaderId || '';
+    this._coopBattleRightPlayerId = msg.rightPlayerId || msg.partnerId || this.playerId;
     this._coopBattleActiveAsPartner = true;
-    this._coopBattleTurnSlot = -1;
+    this._coopBattleTurnSlot = typeof msg.activeTurnSlot === 'number' ? msg.activeTurnSlot : -1;
     this.bridge.pause();
 
     const battleCanvas = document.getElementById('coop-battle-screen');
@@ -3383,11 +3620,12 @@ class SoulLinkApp {
       this._coopBattleCtx = battleCanvas.getContext('2d');
     }
 
+    const mySideLabel = this._getMyGbaBattleSlot() === 0 ? 'esquerda' : 'direita';
     this.syncGbaDualCoopUi();
     this.updateCoopHudStatus();
     this.renderRightPanel();
     this.showToast(
-      `Batalha em Dupla 2v2 iniciada com ${msg.leaderName}! Você controla o Pokémon da direita.`,
+      `Batalha em Dupla 2v2 iniciada com ${msg.leaderName}! Você controla o Pokémon da ${mySideLabel}.`,
       'info'
     );
   }
@@ -3399,18 +3637,9 @@ class SoulLinkApp {
       this._applyGbaBattleInputGating();
       this._updateGbaBattleTurnBanner();
     }
-    const battleCanvas = document.getElementById('coop-battle-screen');
-    if (!battleCanvas) return;
-    if (!this._coopBattleCtx) {
-      this._coopBattleCtx = battleCanvas.getContext('2d');
+    if (this._coopBattleImg.src !== msg.frame) {
+      this._coopBattleImg.src = msg.frame;
     }
-    const ctx = this._coopBattleCtx;
-    if (!ctx) return;
-    this._coopBattleImg.onload = () => {
-      ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(this._coopBattleImg, 0, 0, battleCanvas.width || 240, battleCanvas.height || 160);
-    };
-    this._coopBattleImg.src = msg.frame;
   }
 
   handleCoopBattleTurnUpdate(msg) {
@@ -3437,6 +3666,9 @@ class SoulLinkApp {
   handleCoopBattleSyncBack(msg) {
     if (!this._coopBattleActiveAsPartner) return;
     this._coopBattleActiveAsPartner = false;
+    this._coopBattleIsSlNet = false;
+    this._coopBattleLeftPlayerId = '';
+    this._coopBattleRightPlayerId = '';
     this._coopBattleTurnSlot = -1;
     this.bridge.onInputOverride = null;
 
@@ -3449,6 +3681,13 @@ class SoulLinkApp {
       applied = this.monitor.applyPartnerBattleUpdates(msg.partnerUpdates);
       this._lastRawPartySig = '';
       this.lastPartySignature = '';
+    }
+
+    if (this.socket?.connected) {
+      setTimeout(() => {
+        this._syncLocalStoryProgressToServer({ force: true });
+        this._syncLocalRawPartyToServer();
+      }, 200);
     }
 
     this.syncGbaDualCoopUi();
@@ -3667,7 +3906,7 @@ class SoulLinkApp {
         });
         this._localPartyDetailed = ownParty;
         this.syncPartyIfChanged(ownParty);
-        if (this.activeRightTab === 'stats') {
+        if (this.activeRightTab === 'stats' && !state.inBattle && !slNetInBattle) {
           const statsSig = ownParty
             .map((m) => `${m.pid}:${m.level}:${m.hp}:${m.evTotal || 0}:${m.ivTotal || 0}`)
             .join('|');
@@ -3676,7 +3915,7 @@ class SoulLinkApp {
             this.renderRightPanel();
           }
         }
-        if (this.activeRightTab === 'items') {
+        if (this.activeRightTab === 'items' && !state.inBattle && !slNetInBattle) {
           const fb = this.monitor.readSaveFlagsBlock();
           if (fb) {
             let h = 2166136261 >>> 0;
@@ -3688,6 +3927,10 @@ class SoulLinkApp {
               this.renderRightPanel();
             }
           }
+        }
+        if (this.isGbaDualStoryCoop() && !state.inBattle && !slNetInBattle && !this._coopBattleActiveAsLeader && !this._coopBattleActiveAsPartner) {
+          this._syncLocalRawPartyToServer();
+          this._syncLocalStoryProgressToServer();
         }
       }
     }
@@ -3887,6 +4130,10 @@ class SoulLinkApp {
     }
 
     this.syncStoryCoopMode();
+    if (this.isGbaDualStoryCoop() && this.romLoaded && this.bridge?.mode === 'WASM' && this.bridge.isReady()) {
+      this._syncLocalRawPartyToServer();
+      this._syncLocalStoryProgressToServer();
+    }
     this.renderRouteMonitor();
     this.renderRightPanel();
   }
@@ -5159,7 +5406,37 @@ class SoulLinkApp {
         const sc = this.room.storyCoop || {};
 
         if (!this.isNdsMode()) {
-          return '';
+          const ab = sc.activeBattle;
+          if (!this.isGbaDualStoryCoop() || (!ab && !this._coopBattleActiveAsLeader && !this._coopBattleActiveAsPartner)) {
+            return '';
+          }
+          const battleMode = this._getGbaBattleControlMode();
+          const leftLabel = ab?.leftName || 'P1';
+          const rightLabel = ab?.rightName || 'P2';
+          return `
+            <section class="story-coop-card" data-testid="gba-coop-battle-panel">
+              <div class="story-coop-head">
+                <span class="story-coop-title">Batalha 2v2 Sincronizada</span>
+                <span class="story-coop-live-tag">Ao Vivo</span>
+              </div>
+              <div class="story-coop-meta-row">
+                <span>Esq: ${escapeHtml(leftLabel)}</span>
+                <span>Dir: ${escapeHtml(rightLabel)}</span>
+              </div>
+              <div class="story-coop-mode-group">
+                <button
+                  type="button"
+                  class="story-coop-mode-btn ${battleMode === 'auto' ? 'active' : ''}"
+                  data-gba-battle-mode="auto"
+                >Auto-Turno</button>
+                <button
+                  type="button"
+                  class="story-coop-mode-btn ${battleMode === 'shared' ? 'active' : ''}"
+                  data-gba-battle-mode="shared"
+                >Controle Livre</button>
+              </div>
+            </section>
+          `;
         }
 
         if (!this.isStoryCoopRoom()) return '';
@@ -5362,6 +5639,15 @@ class SoulLinkApp {
             this.socket.send({
               type: 'COOP_SET_CONTROL',
               activeControllerId: btn.dataset.coopPass
+            });
+          });
+        });
+
+        container.querySelectorAll('[data-gba-battle-mode]').forEach((btn) => {
+          btn.addEventListener('click', () => {
+            this.socket.send({
+              type: 'COOP_BATTLE_CONTROL_MODE',
+              battleControlMode: btn.dataset.gbaBattleMode
             });
           });
         });

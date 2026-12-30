@@ -759,11 +759,11 @@ test('GBA Story Co-op progress flags merge monotonically, monitor suppresses inj
   t = detectDoubleBattleControllerTurn(readU32, 'emerald', tracker);
   assert.equal(t.slot, 1);
 
-  // Contract check: old História Co-op 2v2 DOM removed; Quetzal Cabo Link & RESET_RUN_RECORDS present in server.js
+  // Contract check: Single-Truth Co-op 2v2 battle canvas/banner present; Quetzal Cabo Link & RESET_RUN_RECORDS present in server.js
   const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
   const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
-  assert.equal(html.includes('id="coop-battle-screen"'), false);
-  assert.equal(html.includes('id="coop-battle-turn-banner"'), false);
+  assert.equal(html.includes('id="coop-battle-screen"'), true);
+  assert.equal(html.includes('id="coop-battle-turn-banner"'), true);
   assert.equal(html.includes('id="coop-arm-battle-btn"'), false);
   assert.ok(serverSrc.includes("msg.type === 'RESET_RUN_RECORDS'"));
   assert.ok(serverSrc.includes("msg.type === 'LINK_CABLE_READY'"));
