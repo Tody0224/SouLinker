@@ -294,6 +294,27 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   assert.ok(allNpcs.length >= 45, 'Deve extrair todos os NPCs que dão itens em Kanto/Sevii');
   assert.equal(allNpcs.filter((n) => n.flag == null && n.var == null).length, 0, 'Todo NPC presenteador deve ter flag ou var rastreável');
 
+  // In-game trades (9), move tutors (16), utility services (9), static/legendary encounters (9), and Game Corner Coin shops
+  const allTrades = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.trades || []);
+  const allTutors = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.tutors || []);
+  const allServices = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.services || []);
+  const allStatics = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.statics || []);
+  assert.equal(allTrades.length, 9, 'FireRed deve conter todas as 9 trocas com NPCs');
+  assert.equal(allTrades.filter((t) => t.flag == null).length, 0, 'Toda troca deve ter FLAG_DID_*_TRADE');
+  assert.ok(allTrades.some((t) => t.give === 'Spearow' && t.receive === "Farfetch'd" && t.heldItem === 'Stick'));
+
+  assert.equal(allTutors.length, 16, 'FireRed deve conter todos os 16 Move Tutors');
+  assert.equal(allTutors.filter((t) => t.flag == null).length, 0, 'Todo Move Tutor deve ter flag de uso');
+  assert.ok(allTutors.some((t) => t.move === 'Rock Slide') && allTutors.some((t) => t.move === 'Dream Eater'));
+
+  assert.ok(allServices.length >= 9, 'Deve listar serviços (Move Deleter, Move Relearner, Name Rater, Day-Care, Fósseis, etc.)');
+  assert.ok(allServices.some((s) => s.npc === 'Move Deleter') && allServices.some((s) => s.npc === 'Move Relearner'));
+  assert.ok(celadon.shops.some((s) => s.currency === 'coins' && s.items.some((x) => x.item === 'TM24 (Thunderbolt)' && x.price === 4000)));
+
+  assert.equal(allStatics.length, 9, 'Deve listar os 9 encontros fixos e lendários');
+  assert.equal(allStatics.filter((st) => st.flag == null).length, 0, 'Todo encontro fixo/lendário deve ter FLAG_HIDE_*');
+  assert.ok(allStatics.some((st) => st.species === 'Zapdos' && st.legendary) && allStatics.some((st) => st.species === 'Snorlax' && st.level === 30));
+
   // Rocket Hideout B4F key items (Silph Scope, Lift Key) must remain cleanly named
   const hideout = getFireRedLocationItems(1, 45);
   assert.ok(hideout.ground.some((i) => i.item === 'Silph Scope'), 'Silph Scope deve permanecer nos itens do Rocket Hideout');
@@ -306,7 +327,12 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   assert.ok(html.includes('data-right-tab="stats"'));
   assert.ok(appJs.includes('firered-items-panel'));
   assert.ok(appJs.includes('items-radar'));
-  assert.ok(appJs.includes('data-radar-kind="npc"') && appJs.includes('data-items-filter="npc"'));
+  assert.ok(
+    appJs.includes('data-radar-kind="service"') &&
+      appJs.includes('data-radar-kind="static"') &&
+      appJs.includes("id: 'trade'") &&
+      appJs.includes("id: 'tutor'")
+  );
   assert.ok(appJs.includes('facingAngle') && appJs.includes('prevFacing !== pose.facing'));
   assert.ok(appJs.includes('eviv-stats-panel'));
 });

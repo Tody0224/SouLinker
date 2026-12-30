@@ -267,6 +267,183 @@ function extractMartsFromScript(scriptFile, mapKey, mapName) {
   return shops;
 }
 
+function formatSpeciesName(speciesConst) {
+  const raw = String(speciesConst || '').replace(/^SPECIES_/, '');
+  const SPECIAL = {
+    MR_MIME: 'Mr. Mime',
+    FARFETCHD: "Farfetch'd",
+    NIDORAN_M: 'Nidoran♂',
+    NIDORAN_F: 'Nidoran♀'
+  };
+  if (SPECIAL[raw]) return SPECIAL[raw];
+  return raw
+    .toLowerCase()
+    .replace(/_/g, ' ')
+    .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
+
+function formatMoveName(moveConst) {
+  const raw = String(moveConst || '').replace(/^(?:MOVETUTOR|MOVE)_/, '');
+  const SPECIAL = {
+    DOUBLE_EDGE: 'Double-Edge',
+    SOFT_BOILED: 'Softboiled'
+  };
+  if (SPECIAL[raw]) return SPECIAL[raw];
+  return raw
+    .toLowerCase()
+    .replace(/_/g, ' ')
+    .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+}
+
+// 3b) Parse src/data/ingame_trades.h
+const ingameTradeDefs = new Map();
+{
+  const tradeSrc = fs.readFileSync(path.join(POKEFIRERED, 'src/data/ingame_trades.h'), 'utf8');
+  for (const m of tradeSrc.matchAll(/\[INGAME_TRADE_([A-Z0-9_]+)\]\s*=\s*\{([\s\S]*?)\n\s*\}/g)) {
+    const tradeKey = `INGAME_TRADE_${m[1]}`;
+    const sp = m[2].match(/\.species\s*=\s*(SPECIES_[A-Z0-9_]+)/)?.[1];
+    const req = m[2].match(/\.requestedSpecies\s*=\s*(SPECIES_[A-Z0-9_]+)/)?.[1];
+    const nickRaw = m[2].match(/\.nickname\s*=\s*_\("([^"]+)"\)/)?.[1] || '';
+    const heldConst = m[2].match(/\.heldItem\s*=\s*(ITEM_[A-Z0-9_]+)/)?.[1] || 'ITEM_NONE';
+    const nickname = nickRaw
+      .toLowerCase()
+      .replace(/\b[a-z]/g, (c) => c.toUpperCase());
+    ingameTradeDefs.set(tradeKey, {
+      give: formatSpeciesName(req),
+      receive: formatSpeciesName(sp),
+      nickname,
+      heldItem: heldConst !== 'ITEM_NONE' ? resolveItemName(heldConst) : null
+    });
+  }
+}
+
+// 3c) Parse data/scripts/move_tutors.inc for tutor move & flag mapping
+const moveTutorLabelInfo = new Map();
+{
+  const mtSrc = fs.readFileSync(path.join(POKEFIRERED, 'data/scripts/move_tutors.inc'), 'utf8');
+  let cur = null;
+  for (const raw of mtSrc.split('\n')) {
+    const line = raw.trim();
+    const lbl = line.match(/^([A-Za-z0-9_]+)::?$/);
+    if (lbl) {
+      cur = lbl[1];
+      continue;
+    }
+    if (!cur) continue;
+    if (!moveTutorLabelInfo.has(cur)) moveTutorLabelInfo.set(cur, { move: null, flagName: null });
+    const info = moveTutorLabelInfo.get(cur);
+    const mv = line.match(/^setvar\s+VAR_0x8005,\s*(MOVETUTOR_[A-Z0-9_]+)/);
+    if (mv) info.move = formatMoveName(mv[1]);
+    const fl = line.match(/^(?:goto_if_set|setflag)\s+(FLAG_(?:TUTOR_[A-Z0-9_]+|LEARNED_ALL_MOVES_AT_CAPE_BRINK))/);
+    if (fl && !info.flagName) info.flagName = fl[1];
+  }
+  if (moveTutorLabelInfo.has('TwoIsland_CapeBrink_House_EventScript_StarterTutor')) {
+    moveTutorLabelInfo.get('TwoIsland_CapeBrink_House_EventScript_StarterTutor').move =
+      'Frenzy Plant / Blast Burn / Hydro Cannon';
+  }
+}
+
+const SERVICE_NPCS_BY_SCRIPT = {
+  LavenderTown_House2_EventScript_NameRater: {
+    npc: 'Name Rater',
+    service: 'Renomear Pokémon'
+  },
+  FuchsiaCity_House3_EventScript_MoveDeleter: {
+    npc: 'Move Deleter',
+    service: 'Esquecer golpes / HMs'
+  },
+  TwoIsland_House_EventScript_MoveManiac: {
+    npc: 'Move Relearner',
+    service: 'Relembrar golpes (2 Tiny / 1 Big Mushroom)'
+  },
+  CinnabarIsland_PokemonLab_ExperimentRoom_EventScript_FossilScientist: {
+    npc: 'Cientista de Fósseis',
+    service: 'Reviver Dome, Helix e Old Amber'
+  },
+  Route5_PokemonDayCare_EventScript_DaycareMan: {
+    npc: 'Day-Care (Rota 5)',
+    service: 'Treinar 1 Pokémon por passos'
+  },
+  FourIsland_PokemonDayCare_EventScript_DaycareWoman: {
+    npc: 'Day-Care (Ilha 4)',
+    service: 'Criação de Ovos (2 Pokémon)'
+  },
+  CeladonCity_GameCorner_PrizeRoom_EventScript_PrizeClerkMons: {
+    npc: 'Balcão de Prêmios',
+    service: 'Trocar Coins por Pokémon, TMs e Itens'
+  }
+};
+
+const EXTRA_MAP_SERVICES = {
+  PalletTown_RivalsHouse: [
+    { x: 10, y: 6, npc: 'Massagem da Daisy', service: 'Aumenta amizade (pós-Liga)' }
+  ],
+  CeladonCity_DepartmentStore_Roof: [
+    { x: 11, y: 3, npc: 'Máquinas de Bebida', service: 'Fresh Water, Soda Pop e Lemonade' }
+  ]
+};
+
+const EXTRA_MAP_SHOPS = {
+  CeladonCity_DepartmentStore_Roof: [
+    {
+      label: 'Celadon Dept. Store Roof · Máquinas de Bebida',
+      currency: 'money',
+      items: [
+        { item: 'Fresh Water', price: 200 },
+        { item: 'Soda Pop', price: 300 },
+        { item: 'Lemonade', price: 350 }
+      ]
+    }
+  ],
+  CeladonCity_GameCorner_PrizeRoom: [
+    {
+      label: 'Game Corner · Prêmios (Pokémon)',
+      currency: 'coins',
+      items: [
+        { item: 'Abra (Lv.9)', price: 180 },
+        { item: 'Clefairy (Lv.8)', price: 500 },
+        { item: 'Dratini (Lv.18)', price: 2800 },
+        { item: 'Scyther (Lv.25)', price: 5500 },
+        { item: 'Porygon (Lv.26)', price: 9999 }
+      ]
+    },
+    {
+      label: 'Game Corner · Prêmios (TMs)',
+      currency: 'coins',
+      items: [
+        { item: 'TM13 (Ice Beam)', price: 4000 },
+        { item: 'TM23 (Iron Tail)', price: 3500 },
+        { item: 'TM24 (Thunderbolt)', price: 4000 },
+        { item: 'TM30 (Shadow Ball)', price: 4500 },
+        { item: 'TM35 (Flamethrower)', price: 4000 }
+      ]
+    },
+    {
+      label: 'Game Corner · Prêmios (Itens)',
+      currency: 'coins',
+      items: [
+        { item: 'Smoke Ball', price: 800 },
+        { item: 'Miracle Seed', price: 1000 },
+        { item: 'Charcoal', price: 1000 },
+        { item: 'Mystic Water', price: 1000 },
+        { item: 'Yellow Flute', price: 1600 }
+      ]
+    }
+  ]
+};
+
+const STATIC_ENCOUNTERS_BY_SCRIPT = {
+  Route12_EventScript_Snorlax: { species: 'Snorlax', level: 30, note: 'Requer Poké Flute' },
+  Route16_EventScript_Snorlax: { species: 'Snorlax', level: 30, note: 'Requer Poké Flute' },
+  SeafoamIslands_B4F_EventScript_Articuno: { species: 'Articuno', level: 50, legendary: true },
+  PowerPlant_EventScript_Zapdos: { species: 'Zapdos', level: 50, legendary: true },
+  PowerPlant_EventScript_Electrode1: { species: 'Electrode', level: 34, note: 'Disfarçado de Poké Ball' },
+  PowerPlant_EventScript_Electrode2: { species: 'Electrode', level: 34, note: 'Disfarçado de Poké Ball' },
+  MtEmber_Summit_EventScript_Moltres: { species: 'Moltres', level: 50, legendary: true },
+  CeruleanCave_B1F_EventScript_Mewtwo: { species: 'Mewtwo', level: 70, legendary: true },
+  ThreeIsland_BerryForest_EventScript_Lostelle: { species: 'Hypno', level: 30, note: 'Evento da Lostelle' }
+};
+
 const NPC_NAME_OVERRIDES = {
   Captain: 'Capitão',
   President: 'Presidente Silph',
@@ -304,7 +481,8 @@ const NPC_NAME_OVERRIDES = {
   Celio: 'Celio',
   LostellesDaddy: 'Pai da Lostelle',
   Beauty: 'Beauty',
-  ThirstyGirl: 'Garota com Sede'
+  ThirstyGirl: 'Garota com Sede',
+  Copycat: 'Copycat'
 };
 
 function humanizeNpcName(scriptLabel) {
@@ -342,15 +520,24 @@ const NPC_VAR_TRACKERS = {
   }
 };
 
-function extractNpcGiftsForScript(startLabel, labelsMap) {
+function walkScriptTree(startLabel, labelsMap) {
   const visited = new Set();
   const stack = [startLabel];
   const grants = [];
   const flags = [];
+  let tradeKey = null;
+  let tutorHit = null;
+
   while (stack.length > 0) {
     const lbl = stack.pop();
     if (!lbl || visited.has(lbl)) continue;
     visited.add(lbl);
+
+    const tutorMeta = moveTutorLabelInfo.get(lbl);
+    if (tutorMeta && tutorMeta.move && !tutorHit) {
+      tutorHit = tutorMeta;
+    }
+
     const body = labelsMap.get(lbl);
     if (!body) continue;
     for (const l of body) {
@@ -360,8 +547,12 @@ function extractNpcGiftsForScript(startLabel, labelsMap) {
       } else if ((m = l.match(/^(?:giveitem|additem)\s+(ITEM_[A-Z0-9_]+)(?:\s*,\s*(\d+))?/))) {
         grants.push({ itemConst: m[1], qty: m[2] ? Number(m[2]) : 1 });
       }
-      const sf = l.match(/^(?:setflag|checkflag)\s+(FLAG_[A-Z0-9_]+)/);
+      const tr = l.match(/^setvar\s+VAR_0x8008,\s*(INGAME_TRADE_[A-Z0-9_]+)/);
+      if (tr && !tradeKey) tradeKey = tr[1];
+
+      const sf = l.match(/^(?:setflag|checkflag|goto_if_set)\s+(FLAG_[A-Za-z0-9_]+)/);
       if (sf) flags.push(sf[1]);
+
       const jmp = l.match(
         /^(?:goto|call|case|goto_if_eq|goto_if_ne|goto_if_set|goto_if_unset|goto_if_lt|goto_if_ge|goto_if_gt|goto_if_le|call_if_eq|call_if_ne|call_if_set|call_if_unset|trainerbattle_[a-z_]+)\s+(?:[^,]+,\s*)*([A-Za-z0-9_]+)$/
       );
@@ -369,11 +560,12 @@ function extractNpcGiftsForScript(startLabel, labelsMap) {
     }
   }
   const uniqueFlags = [...new Set(flags)];
-  const bestFlagName =
+  const bestGiftFlagName =
     uniqueFlags.find((f) => /^FLAG_GOT_/.test(f) && !/_DUP$/.test(f)) ||
     uniqueFlags.find((f) => /^FLAG_(?:GOT_|RECOVERED_|RESCUED_|SYS_POKEDEX_GET|SYS_SEVII_MAP_4567)/.test(f)) ||
     null;
-  return { grants, bestFlagName };
+  const bestTradeFlagName = uniqueFlags.find((f) => /^FLAG_DID_/.test(f)) || null;
+  return { grants, bestGiftFlagName, tradeKey, bestTradeFlagName, tutorHit };
 }
 
 const mapMeta = {};
@@ -381,6 +573,10 @@ const sections = {};
 let totalGround = 0;
 let totalHidden = 0;
 let totalNpcs = 0;
+let totalTrades = 0;
+let totalTutors = 0;
+let totalServices = 0;
+let totalStatics = 0;
 let totalShops = 0;
 
 mapGroups.group_order.forEach((groupName, groupIdx) => {
@@ -406,6 +602,10 @@ mapGroups.group_order.forEach((groupName, groupIdx) => {
         ground: [],
         hidden: [],
         npcs: [],
+        trades: [],
+        tutors: [],
+        services: [],
+        statics: [],
         shops: []
       };
     }
@@ -420,6 +620,26 @@ mapGroups.group_order.forEach((groupName, groupIdx) => {
     const seenNpcScriptItems = new Set();
 
     for (const obj of data.object_events || []) {
+      // Static / Legendary encounters (including Power Plant disguised Electrodes!)
+      if (STATIC_ENCOUNTERS_BY_SCRIPT[obj.script]) {
+        const st = STATIC_ENCOUNTERS_BY_SCRIPT[obj.script];
+        const flagId = flagValues.get(obj.flag) ?? null;
+        sections[sec].statics.push({
+          mapKey,
+          mapName,
+          x: Number(obj.x) || 0,
+          y: Number(obj.y) || 0,
+          species: st.species,
+          level: st.level,
+          legendary: Boolean(st.legendary),
+          note: st.note || null,
+          flag: flagId
+        });
+        totalStatics += 1;
+        // Note: Lostelle in Berry Forest also gives an Iapapa Berry, so allow falling through for non-item-ball scripts
+        if (obj.graphics_id === 'OBJ_EVENT_GFX_ITEM_BALL') continue;
+      }
+
       if (obj.graphics_id === 'OBJ_EVENT_GFX_ITEM_BALL') {
         const itemInfoFromScript = scriptToItem.get(obj.script);
         const specialItemConst = SPECIAL_GROUND_ITEMS[obj.script];
@@ -449,11 +669,62 @@ mapGroups.group_order.forEach((groupName, groupIdx) => {
       }
       if (!obj.script || obj.script === '0x0') continue;
 
+      // Utility / Service NPCs
+      if (SERVICE_NPCS_BY_SCRIPT[obj.script]) {
+        const svc = SERVICE_NPCS_BY_SCRIPT[obj.script];
+        sections[sec].services.push({
+          mapKey,
+          mapName,
+          x: Number(obj.x) || 0,
+          y: Number(obj.y) || 0,
+          npc: svc.npc,
+          service: svc.service
+        });
+        totalServices += 1;
+      }
+
       const npcName = humanizeNpcName(obj.script);
       const varCfg = NPC_VAR_TRACKERS[obj.script] || null;
       const objX = varCfg && Number.isFinite(varCfg.x) ? varCfg.x : Number(obj.x) || 0;
       const objY = varCfg && Number.isFinite(varCfg.y) ? varCfg.y : Number(obj.y) || 0;
 
+      const walked = walkScriptTree(obj.script, mapLabels);
+
+      // In-game trade NPCs
+      if (walked.tradeKey && ingameTradeDefs.has(walked.tradeKey)) {
+        const td = ingameTradeDefs.get(walked.tradeKey);
+        const flagId = walked.bestTradeFlagName ? (flagValues.get(walked.bestTradeFlagName) ?? null) : null;
+        sections[sec].trades.push({
+          mapKey,
+          mapName,
+          x: Number(obj.x) || 0,
+          y: Number(obj.y) || 0,
+          npc: npcName,
+          give: td.give,
+          receive: td.receive,
+          nickname: td.nickname,
+          heldItem: td.heldItem,
+          flag: flagId
+        });
+        totalTrades += 1;
+      }
+
+      // Move Tutor NPCs
+      if (walked.tutorHit && walked.tutorHit.move) {
+        const flagId = walked.tutorHit.flagName ? (flagValues.get(walked.tutorHit.flagName) ?? null) : null;
+        sections[sec].tutors.push({
+          mapKey,
+          mapName,
+          x: Number(obj.x) || 0,
+          y: Number(obj.y) || 0,
+          npc: obj.script.includes('Copycat') ? 'Copycat' : `Tutor (${walked.tutorHit.move.split(' / ')[0]})`,
+          move: walked.tutorHit.move,
+          flag: flagId
+        });
+        totalTutors += 1;
+      }
+
+      // Item-giving NPCs
       let entries = null;
       if (SPECIAL_NPC_GIFTS[obj.script]) {
         entries = SPECIAL_NPC_GIFTS[obj.script].map((g) => ({
@@ -461,16 +732,13 @@ mapGroups.group_order.forEach((groupName, groupIdx) => {
           qty: g.qty || 1,
           flagId: flagValues.get(g.flagName) ?? null
         }));
-      } else {
-        const extracted = extractNpcGiftsForScript(obj.script, mapLabels);
-        if (extracted.grants.length > 0) {
-          const flagId = extracted.bestFlagName ? (flagValues.get(extracted.bestFlagName) ?? null) : null;
-          entries = extracted.grants.map((g) => ({
-            itemConst: g.itemConst,
-            qty: g.qty || 1,
-            flagId
-          }));
-        }
+      } else if (walked.grants.length > 0) {
+        const flagId = walked.bestGiftFlagName ? (flagValues.get(walked.bestGiftFlagName) ?? null) : null;
+        entries = walked.grants.map((g) => ({
+          itemConst: g.itemConst,
+          qty: g.qty || 1,
+          flagId
+        }));
       }
 
       if (entries) {
@@ -498,6 +766,18 @@ mapGroups.group_order.forEach((groupName, groupIdx) => {
       }
     }
 
+    for (const extraSvc of EXTRA_MAP_SERVICES[dirName] || []) {
+      sections[sec].services.push({
+        mapKey,
+        mapName,
+        x: extraSvc.x,
+        y: extraSvc.y,
+        npc: extraSvc.npc,
+        service: extraSvc.service
+      });
+      totalServices += 1;
+    }
+
     for (const bg of data.bg_events || []) {
       if (bg.type !== 'hidden_item') continue;
       const flagId = flagValues.get(bg.flag) ?? null;
@@ -523,19 +803,38 @@ mapGroups.group_order.forEach((groupName, groupIdx) => {
       sections[sec].shops.push(shop);
       totalShops += 1;
     }
+    for (const extraShop of EXTRA_MAP_SHOPS[dirName] || []) {
+      sections[sec].shops.push({
+        mapKey,
+        mapName,
+        label: extraShop.label,
+        currency: extraShop.currency || 'money',
+        items: extraShop.items
+      });
+      totalShops += 1;
+    }
   });
 });
 
 // Remove empty sections to keep JS bundle lean
 for (const sec of Object.keys(sections)) {
   const s = sections[sec];
-  if (s.ground.length === 0 && s.hidden.length === 0 && s.npcs.length === 0 && s.shops.length === 0) {
+  if (
+    s.ground.length === 0 &&
+    s.hidden.length === 0 &&
+    s.npcs.length === 0 &&
+    s.trades.length === 0 &&
+    s.tutors.length === 0 &&
+    s.services.length === 0 &&
+    s.statics.length === 0 &&
+    s.shops.length === 0
+  ) {
     delete sections[sec];
   }
 }
 
 const outCode = `/**
- * Auto-generated from pret/pokefirered map data (${Object.keys(mapMeta).length} maps, ${totalGround} ground items, ${totalHidden} hidden items, ${totalNpcs} NPC gifts, ${totalShops} shops).
+ * Auto-generated from pret/pokefirered map data (${Object.keys(mapMeta).length} maps, ${totalGround} ground items, ${totalHidden} hidden items, ${totalNpcs} NPC gifts, ${totalTrades} trades, ${totalTutors} move tutors, ${totalServices} services, ${totalStatics} static encounters, ${totalShops} shops).
  * Maps (mapGroup:mapNum) to city/region sections with exact (x, y) coordinates, SaveBlock1 flag/var IDs, and Poké Mart inventories.
  */
 
@@ -544,7 +843,7 @@ export const FIRERED_MAP_META = ${JSON.stringify(mapMeta)};
 export const FIRERED_SECTION_ITEMS = ${JSON.stringify(sections)};
 
 /**
- * Resolves the current map and its grouped city/region items (ground Poké Balls, hidden items, NPC gifts, and shops).
+ * Resolves the current map and its grouped city/region resources (ground items, hidden items, NPC gifts, trades, move tutors, services, statics, and shops).
  */
 export function getFireRedLocationItems(mapGroup, mapNum) {
   const key = \`\${Number(mapGroup)}:\${Number(mapNum)}\`;
@@ -555,6 +854,10 @@ export function getFireRedLocationItems(mapGroup, mapNum) {
     ground: [],
     hidden: [],
     npcs: [],
+    trades: [],
+    tutors: [],
+    services: [],
+    statics: [],
     shops: []
   };
   return {
@@ -565,12 +868,16 @@ export function getFireRedLocationItems(mapGroup, mapNum) {
     ground: sec.ground || [],
     hidden: sec.hidden || [],
     npcs: sec.npcs || [],
+    trades: sec.trades || [],
+    tutors: sec.tutors || [],
+    services: sec.services || [],
+    statics: sec.statics || [],
     shops: sec.shops || []
   };
 }
 
 /**
- * Computes live compass arrow and step distance from player (px, py) to item (ix, iy) on the same map.
+ * Computes live compass arrow and step distance from player (px, py) to target (ix, iy) on the same map.
  */
 export function formatRelativeItemPosition(px, py, ix, iy) {
   const dx = Number(ix) - Number(px);
@@ -606,5 +913,6 @@ fs.mkdirSync(path.dirname(OUT_FILE), { recursive: true });
 fs.writeFileSync(OUT_FILE, outCode, 'utf8');
 console.log(
   `[extract-firered-items] OK -> ${OUT_FILE} (${(outCode.length / 1024).toFixed(1)} KB): ` +
-    `${Object.keys(mapMeta).length} maps, ${totalGround} ground, ${totalHidden} hidden, ${totalNpcs} NPC gifts, ${totalShops} shops`
+    `${Object.keys(mapMeta).length} maps, ${totalGround} ground, ${totalHidden} hidden, ${totalNpcs} NPC gifts, ` +
+    `${totalTrades} trades, ${totalTutors} tutors, ${totalServices} services, ${totalStatics} statics, ${totalShops} shops`
 );

@@ -5098,6 +5098,10 @@ select option {
   transform: rotate(45deg);
 }
 
+.items-radar-dot.is-square {
+  border-radius: 1.5px;
+}
+
 .items-group-title {
   font-family: 'Chakra Petch', sans-serif;
   font-size: 11px;
@@ -5150,6 +5154,12 @@ select option {
   color: #f1f5f9;
 }
 
+.item-row-sub {
+  font-size: 11px;
+  color: rgba(186, 210, 240, 0.85);
+  line-height: 1.25;
+}
+
 .item-kind-pill {
   font-size: 10px;
   font-weight: 700;
@@ -5174,6 +5184,30 @@ select option {
   background: rgba(168, 85, 247, 0.2);
   border: 1px solid rgba(192, 132, 252, 0.48);
   color: #e9d5ff;
+}
+
+.item-kind-pill.trade-npc {
+  background: rgba(14, 165, 233, 0.18);
+  border: 1px solid rgba(56, 189, 248, 0.48);
+  color: #bae6fd;
+}
+
+.item-kind-pill.move-tutor {
+  background: rgba(249, 115, 22, 0.2);
+  border: 1px solid rgba(251, 146, 60, 0.48);
+  color: #fed7aa;
+}
+
+.item-kind-pill.service-npc {
+  background: rgba(20, 184, 166, 0.2);
+  border: 1px solid rgba(45, 212, 191, 0.48);
+  color: #99f6e4;
+}
+
+.item-kind-pill.static-enc {
+  background: rgba(244, 63, 94, 0.22);
+  border: 1px solid rgba(251, 113, 133, 0.55);
+  color: #fecdd3;
 }
 
 .item-kind-pill.collected {
