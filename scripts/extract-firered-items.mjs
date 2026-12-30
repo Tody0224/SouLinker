@@ -781,12 +781,16 @@ mapGroups.group_order.forEach((groupName, groupIdx) => {
     for (const bg of data.bg_events || []) {
       if (bg.type !== 'hidden_item') continue;
       const flagId = flagValues.get(bg.flag) ?? null;
+      const hiddenName =
+        bg.item === 'ITEM_NONE' && /COINS/i.test(String(bg.flag || ''))
+          ? 'Coins'
+          : resolveItemName(bg.item);
       sections[sec].hidden.push({
         mapKey,
         mapName,
         x: Number(bg.x) || 0,
         y: Number(bg.y) || 0,
-        item: resolveItemName(bg.item),
+        item: hiddenName,
         qty: Number(bg.quantity) || 1,
         flag: flagId,
         underfoot: Boolean(bg.underfoot)

@@ -1468,6 +1468,22 @@ class SoulLinkApp {
     return map.get(Number(routeId)) || `Rota #${routeId}`;
   }
 
+  getPoseLocationName(pose) {
+    if (!pose) return 'Mapa desconhecido';
+    if (pose.routeId !== null && pose.routeId !== undefined) {
+      return this.getRouteNameById(pose.routeId);
+    }
+    if (
+      this.getActiveGameVersion() === 'firered' &&
+      pose.mapGroup !== undefined &&
+      pose.mapNum !== undefined
+    ) {
+      const frLoc = getFireRedLocationItems(pose.mapGroup, pose.mapNum);
+      if (frLoc?.mapName) return frLoc.mapName;
+    }
+    return 'Mapa desconhecido';
+  }
+
   bindUiEvents() {
     document.getElementById('toggle-left-btn').addEventListener('click', () => {
       if (this.isNdsMode() ? !this.ndsRomLoaded : !this.romLoaded) return;
@@ -2660,7 +2676,7 @@ class SoulLinkApp {
         : `${activeSameMap.name} no mesmo mapa`;
       gbaHud.classList.remove('hidden');
     } else if (activeElsewhere) {
-      const routeName = this.getRouteNameById(activeElsewhere.pose.routeId);
+      const routeName = this.getPoseLocationName(activeElsewhere.pose);
       gbaHud.textContent = `${activeElsewhere.name} · ${routeName}`;
       gbaHud.classList.remove('hidden');
     } else {
@@ -5030,7 +5046,7 @@ class SoulLinkApp {
             </div>
           `;
         } else if (effectivePose) {
-          const locName = escapeHtml(this.getRouteNameById(effectivePose.routeId));
+          const locName = escapeHtml(this.getPoseLocationName(effectivePose));
           const stateClass = effectivePose.inBattle
             ? 'presence-battle'
             : sameMapAsMe

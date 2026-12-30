@@ -721,12 +721,13 @@ export class Gen3MemoryMonitor {
 
     let facing = 'down';
     let moving = false;
+    let objActive = false;
 
     if (!this.isQuetzal && this.offsets.objectEventsBase) {
       const obj = this.bridge.readBytes(this.offsets.objectEventsBase, 0x20);
       if (obj && obj.length >= 0x19) {
-        const active = (obj[0] & 0x01) !== 0;
-        if (active) {
+        objActive = (obj[0] & 0x01) !== 0;
+        if (objActive) {
           const curX = (((obj[0x10] | (obj[0x11] << 8)) << 16) >> 16) - 7;
           const curY = (((obj[0x12] | (obj[0x13] << 8)) << 16) >> 16) - 7;
           if (curX >= 0 && curY >= 0 && curX <= 512 && curY <= 512) {
@@ -741,6 +742,11 @@ export class Gen3MemoryMonitor {
           moving = (obj[0] & 0x02) !== 0;
         }
       }
+    }
+
+    // Na tela inicial / intro do Prof. Oak, SaveBlock1 fica zerado (0:0, X:0 Y:0) e o avatar ainda não está ativo
+    if (!this.isQuetzal && mapGroup === 0 && mapNum === 0 && x === 0 && y === 0 && !objActive) {
+      return null;
     }
 
     if (this._lastPoseCoords) {
