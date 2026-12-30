@@ -92,6 +92,34 @@ const SUBSTRUCTURE_ORDERS = [
   'MGAE', 'MGEA', 'MAGE', 'MAEG', 'MEGA', 'MEAG'
 ];
 
+export const GEN3_NATURES = [
+  { name: 'Hardy',   up: null,    down: null },
+  { name: 'Lonely',  up: 'atk',   down: 'def' },
+  { name: 'Brave',   up: 'atk',   down: 'spd' },
+  { name: 'Adamant', up: 'atk',   down: 'spAtk' },
+  { name: 'Naughty', up: 'atk',   down: 'spDef' },
+  { name: 'Bold',    up: 'def',   down: 'atk' },
+  { name: 'Docile',  up: null,    down: null },
+  { name: 'Relaxed', up: 'def',   down: 'spd' },
+  { name: 'Impish',  up: 'def',   down: 'spAtk' },
+  { name: 'Lax',     up: 'def',   down: 'spDef' },
+  { name: 'Timid',   up: 'spd',   down: 'atk' },
+  { name: 'Hasty',   up: 'spd',   down: 'def' },
+  { name: 'Serious', up: null,    down: null },
+  { name: 'Jolly',   up: 'spd',   down: 'spAtk' },
+  { name: 'Naive',   up: 'spd',   down: 'spDef' },
+  { name: 'Modest',  up: 'spAtk', down: 'atk' },
+  { name: 'Mild',    up: 'spAtk', down: 'def' },
+  { name: 'Quiet',   up: 'spAtk', down: 'spd' },
+  { name: 'Bashful', up: null,    down: null },
+  { name: 'Rash',    up: 'spAtk', down: 'spDef' },
+  { name: 'Calm',    up: 'spDef', down: 'atk' },
+  { name: 'Gentle',  up: 'spDef', down: 'def' },
+  { name: 'Sassy',   up: 'spDef', down: 'spd' },
+  { name: 'Careful', up: 'spDef', down: 'spAtk' },
+  { name: 'Quirky',  up: null,    down: null }
+];
+
 export const HEALING_HELD_ITEM_IDS = new Set([
   200, // Leftovers (0x00C8)
   219  // Shell Bell (0x00DB)
@@ -215,10 +243,13 @@ export class Gen3MemoryMonitor {
 
     const order = SUBSTRUCTURE_ORDERS[pid % 24];
     const growthIndex = order.indexOf('G') * 12;
+    const evIndex = order.indexOf('E') * 12;
     const miscIndex = order.indexOf('M') * 12;
 
     const internalSpeciesId = decView.getUint16(growthIndex + 0x00, true);
     const heldItem = decView.getUint16(growthIndex + 0x02, true);
+    const exp = decView.getUint32(growthIndex + 0x04, true);
+    const friendship = decrypted[growthIndex + 0x09];
     const speciesId = this.romCatalog?.internalToNational
       ? this.romCatalog.internalToNational(internalSpeciesId)
       : internalToNationalSpeciesId(internalSpeciesId);
@@ -231,16 +262,50 @@ export class Gen3MemoryMonitor {
 
     const metLocation = decrypted[miscIndex + 0x01];
 
+    const evs = {
+      hp: decrypted[evIndex + 0x00],
+      atk: decrypted[evIndex + 0x01],
+      def: decrypted[evIndex + 0x02],
+      spd: decrypted[evIndex + 0x03],
+      spAtk: decrypted[evIndex + 0x04],
+      spDef: decrypted[evIndex + 0x05]
+    };
+    const evTotal = evs.hp + evs.atk + evs.def + evs.spAtk + evs.spDef + evs.spd;
+
+    const ivs = {
+      hp: (ivEggAbility >>> 0) & 31,
+      atk: (ivEggAbility >>> 5) & 31,
+      def: (ivEggAbility >>> 10) & 31,
+      spd: (ivEggAbility >>> 15) & 31,
+      spAtk: (ivEggAbility >>> 20) & 31,
+      spDef: (ivEggAbility >>> 25) & 31
+    };
+    const ivTotal = ivs.hp + ivs.atk + ivs.def + ivs.spAtk + ivs.spDef + ivs.spd;
+    const abilitySlot = (ivEggAbility >>> 31) & 1;
+
+    const natureId = pid % 25;
+    const nature = GEN3_NATURES[natureId] || GEN3_NATURES[0];
+
     let level = 1;
     let hp = 1;
     let maxHp = 1;
     let statusCondition = 0;
+    let stats = null;
 
     if (bytes.length >= 100) {
       statusCondition = view.getUint32(0x50, true);
       level = bytes[0x54];
       hp = view.getUint16(0x56, true);
       maxHp = view.getUint16(0x58, true);
+      stats = {
+        hp,
+        maxHp,
+        atk: view.getUint16(0x5A, true),
+        def: view.getUint16(0x5C, true),
+        spd: view.getUint16(0x5E, true),
+        spAtk: view.getUint16(0x60, true),
+        spDef: view.getUint16(0x62, true)
+      };
     }
 
     const speciesName = this.romCatalog
@@ -253,6 +318,8 @@ export class Gen3MemoryMonitor {
       slotAddress,
       internalSpeciesId,
       heldItem,
+      exp,
+      friendship,
       speciesId,
       speciesName,
       nickname,
@@ -260,7 +327,15 @@ export class Gen3MemoryMonitor {
       level,
       hp,
       maxHp,
-      statusCondition
+      statusCondition,
+      evs,
+      evTotal,
+      ivs,
+      ivTotal,
+      stats,
+      natureId,
+      nature,
+      abilitySlot
     };
   }
 

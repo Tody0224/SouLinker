@@ -267,7 +267,137 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   const html = fs.readFileSync(path.resolve('public/index.html'), 'utf8');
   const appJs = fs.readFileSync(path.resolve('public/js/app.js'), 'utf8');
   assert.ok(html.includes('data-right-tab="items"'));
+  assert.ok(html.includes('data-right-tab="stats"'));
   assert.ok(appJs.includes('firered-items-panel'));
   assert.ok(appJs.includes('items-radar'));
+  assert.ok(appJs.includes('eviv-stats-panel'));
 });
+
+test('FireRed Co-op SLNET ROM: auto-selects firered_slnet layout, detects Squirtle BUBS capture in Pallet Town (route 88), and decodes exact EVs, IVs, and Quiet nature', async () => {
+  const { GEN3_OFFSETS, Gen3MemoryMonitor } = await import('../public/js/emulator/gen3-memory.js');
+  const { getRoutesForGame } = await import('../public/js/data/routes-gen3.js');
+  const { encodeGbaString } = await import('../public/js/data/routes-gen3.js');
+  const { hasSlNetMailboxInEwram, isFireRedSlNetRom } = await import('../public/js/emulator/mgba-bridge.js');
+
+  // Verify Kanto routes resolve for firered_slnet
+  const kantoRoutes = getRoutesForGame('firered_slnet');
+  const pallet = kantoRoutes.find((r) => r.id === 88);
+  assert.ok(pallet && /Pallet Town/i.test(pallet.name), 'firered_slnet deve resolver rotas de Kanto (Pallet Town = 88)');
+
+  // Build authentic encrypted Gen 3 100-byte Squirtle ("BUBS", Lv5, Quiet nature, Pallet Town = 88)
+  const pid = 17 + 25 * 24 * 7; // pid % 25 === 17 (Quiet), pid % 24 === 17 ('EMAG' -> E=0, M=1, A=2, G=3)
+  assert.equal(pid % 25, 17);
+  const otId = 29372;
+  const mon = new Uint8Array(100);
+  const mv = new DataView(mon.buffer);
+  mv.setUint32(0x00, pid, true);
+  mv.setUint32(0x04, otId, true);
+  mon.set(encodeGbaString('BUBS', 10), 0x08);
+  mon[0x12] = 2; // EN
+  mon[0x13] = 0x02; // hasSpecies = 1, isBadEgg = 0
+
+  const sub = new Uint8Array(48);
+  const sv = new DataView(sub.buffer);
+  const orders = [
+    'GAEM', 'GAME', 'GEAM', 'GEMA', 'GMAE', 'GMEA',
+    'AGEM', 'AGME', 'AEGM', 'AEMG', 'AMGE', 'AMEG',
+    'EGAM', 'EGMA', 'EAGM', 'EAMG', 'EMGA', 'EMAG',
+    'MGAE', 'MGEA', 'MAGE', 'MAEG', 'MEGA', 'MEAG'
+  ];
+  const ord = orders[pid % 24];
+  const gOff = ord.indexOf('G') * 12;
+  const eOff = ord.indexOf('E') * 12;
+  const mOff = ord.indexOf('M') * 12;
+
+  // Growth: Squirtle (internal species 7), heldItem 0, exp 135, friendship 70
+  sv.setUint16(gOff + 0x00, 7, true);
+  sv.setUint16(gOff + 0x02, 0, true);
+  sv.setUint32(gOff + 0x04, 135, true);
+  sub[gOff + 0x09] = 70;
+
+  // EVs: HP=4, Atk=0, Def=0, Spd=252, SpA=252, SpD=0
+  sub[eOff + 0x00] = 4;
+  sub[eOff + 0x01] = 0;
+  sub[eOff + 0x02] = 0;
+  sub[eOff + 0x03] = 252;
+  sub[eOff + 0x04] = 252;
+  sub[eOff + 0x05] = 0;
+
+  // Misc: metLocation = 88 (Pallet Town), IVs = HP 31, Atk 12, Def 28, Spd 5, SpA 31, SpD 20
+  sub[mOff + 0x01] = 88;
+  const ivWord = (31 << 0) | (12 << 5) | (28 << 10) | (5 << 15) | (31 << 20) | (20 << 25);
+  sv.setUint32(mOff + 0x04, ivWord >>> 0, true);
+
+  let checksum = 0;
+  for (let i = 0; i < 48; i += 2) checksum = (checksum + sv.getUint16(i, true)) & 0xffff;
+  mv.setUint16(0x1c, checksum, true);
+
+  const key = (pid ^ otId) >>> 0;
+  for (let i = 0; i < 48; i += 4) {
+    mv.setUint32(0x20 + i, (sv.getUint32(i, true) ^ key) >>> 0, true);
+  }
+  mon[0x54] = 5; // level
+  mv.setUint16(0x56, 20, true); // hp
+  mv.setUint16(0x58, 20, true); // maxHp
+  mv.setUint16(0x5a, 10, true); // atk
+  mv.setUint16(0x5c, 12, true); // def
+  mv.setUint16(0x5e, 9, true);  // spd
+  mv.setUint16(0x60, 13, true); // spAtk
+  mv.setUint16(0x62, 12, true); // spDef
+
+  // Simulate Emscripten heap containing struct GBAMemory + EWRAM (with SLNET001 + Squirtle) + IWRAM + FireRed SLNET ROM
+  const heap = new Uint8Array(1024 * 1024 * 4);
+  const hv = new DataView(heap.buffer);
+  const biosBase = 0x10000;
+  const ewramBase = 0x40000;
+  const iwramBase = 0x90000;
+  const romBase = 0x100000;
+  const romBytes = new Uint8Array(0x200000);
+  romBytes.set(Buffer.from('POKEMON FIREBPRE01', 'ascii'), 0xa0);
+  romBytes.set(Buffer.from('SLNET001', 'ascii'), 0x12000);
+  assert.equal(isFireRedSlNetRom(romBytes), true);
+  heap.set(romBytes, romBase);
+
+  // Place struct GBAMemory { bios, wram, iwram, rom } at 0x2000
+  hv.setUint32(0x2000, biosBase, true);
+  hv.setUint32(0x2004, ewramBase, true);
+  hv.setUint32(0x2008, iwramBase, true);
+  hv.setUint32(0x200c, romBase, true);
+
+  // Write SLNET001 mailbox at EWRAM + 0x3C484 and Squirtle at EWRAM + 0x39854 (firered_slnet offsets!)
+  heap.set(Buffer.from('SLNET001', 'ascii'), ewramBase + 0x3c484);
+  hv.setUint16(ewramBase + 0x3c484 + 8, 1, true);
+  assert.equal(hasSlNetMailboxInEwram(heap, ewramBase), true);
+
+  heap[ewramBase + (GEN3_OFFSETS.firered_slnet.partyCount & 0x3ffff)] = 1;
+  heap.set(mon, ewramBase + (GEN3_OFFSETS.firered_slnet.partyBase & 0x3ffff));
+
+  const bridge = new MgbaBridge(null, { preferredGameVersion: 'firered' });
+  bridge.mode = 'WASM';
+  bridge.romLoaded = true;
+  bridge._lastRomBytes = romBytes;
+  bridge.module = { HEAPU8: heap };
+  bridge.scanHeapRegions();
+
+  assert.equal(bridge.detectedLayout?.version, 'firered_slnet', 'scanHeapRegions deve auto-selecionar firered_slnet mesmo se preferredGameVersion era firered');
+
+  const monitor = new Gen3MemoryMonitor(bridge, bridge.detectedLayout.version);
+  const captures = [];
+  monitor.tick({}, { onNewCapture: (m) => captures.push(m) });
+
+  assert.equal(captures.length, 1, 'Squirtle BUBS deve disparar onNewCapture imediatamente');
+  assert.equal(captures[0].speciesId, 7);
+  assert.equal(captures[0].speciesName, 'Squirtle');
+  assert.equal(captures[0].nickname, 'BUBS');
+  assert.equal(captures[0].routeId, 88);
+  assert.equal(captures[0].nature.name, 'Quiet');
+  assert.equal(captures[0].nature.up, 'spAtk');
+  assert.equal(captures[0].nature.down, 'spd');
+  assert.deepEqual(captures[0].ivs, { hp: 31, atk: 12, def: 28, spd: 5, spAtk: 31, spDef: 20 });
+  assert.equal(captures[0].ivTotal, 127);
+  assert.deepEqual(captures[0].evs, { hp: 4, atk: 0, def: 0, spd: 252, spAtk: 252, spDef: 0 });
+  assert.equal(captures[0].evTotal, 508);
+  assert.equal(captures[0].stats.spAtk, 13);
+});
+
 

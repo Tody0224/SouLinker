@@ -217,7 +217,7 @@ export function internalToNationalSpeciesId(internalId) {
 }
 
 export function getRoutesForGame(gameVersion) {
-  return gameVersion === 'firered' ? KANTO_ROUTES : HOENN_ROUTES;
+  return gameVersion === 'firered' || gameVersion === 'firered_slnet' ? KANTO_ROUTES : HOENN_ROUTES;
 }
 
 export function getSpeciesName(speciesId) {
@@ -242,7 +242,7 @@ const KANTO_OVERWORLD_MAP_TO_ROUTE = {
  * Converte (mapGroup, mapNum) de SaveBlock1 para o ID de rota da tabela oficial da Gen 3.
  */
 export function mapCoordsToRouteId(gameVersion, mapGroup, mapNum) {
-  if (gameVersion === 'firered') {
+  if (gameVersion === 'firered' || gameVersion === 'firered_slnet') {
     if (mapGroup === 3) {
       if (KANTO_OVERWORLD_MAP_TO_ROUTE[mapNum] !== undefined) {
         return KANTO_OVERWORLD_MAP_TO_ROUTE[mapNum];

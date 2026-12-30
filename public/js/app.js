@@ -1361,9 +1361,12 @@ class SoulLinkApp {
     if (this.isNdsMode()) {
       return this.ndsBridge?.romHeader?.gameVersion || this.room?.gameVersion || 'bw';
     }
-    if (this.romCatalog?.header?.gameVersion) return this.romCatalog.header.gameVersion;
-    if (this.bridge.detectedLayout?.version) return this.bridge.detectedLayout.version;
-    return this.room?.gameVersion || 'emerald';
+    const raw =
+      this.romCatalog?.header?.gameVersion ||
+      this.bridge.detectedLayout?.version ||
+      this.room?.gameVersion ||
+      'emerald';
+    return raw === 'firered_slnet' ? 'firered' : raw;
   }
 
   getActiveRoutesList(gameVersion = this.getActiveGameVersion()) {
@@ -3545,9 +3548,13 @@ class SoulLinkApp {
       if (nowRam - (this.lastLinkRamPollAt || 0) < 1500) return;
       this.lastLinkRamPollAt = nowRam;
     }
-    if (this.bridge.detectedLayout?.version && this.bridge.detectedLayout.version !== this.monitor.gameVersion) {
-      this.monitor.setGameVersion(this.bridge.detectedLayout.version);
-      this.coopOverlay.setGameVersion(this.bridge.detectedLayout.version);
+    const effectiveMemVersion =
+      this.bridge.isFireRedSlNet || this.slNetBridge?.detected
+        ? 'firered_slnet'
+        : this.bridge.detectedLayout?.version;
+    if (effectiveMemVersion && effectiveMemVersion !== this.monitor.gameVersion) {
+      this.monitor.setGameVersion(effectiveMemVersion);
+      this.coopOverlay.setGameVersion(effectiveMemVersion === 'firered_slnet' ? 'firered' : effectiveMemVersion);
     }
     const routeNameMap = this.getRouteNameMap(this.getActiveGameVersion());
 
@@ -3620,7 +3627,17 @@ class SoulLinkApp {
         const ownParty = this.monitor.injectedPartnerPids?.size
           ? state.party.filter((m) => !this.monitor.injectedPartnerPids.has(m.pid))
           : state.party;
+        this._localPartyDetailed = ownParty;
         this.syncPartyIfChanged(ownParty);
+        if (this.activeRightTab === 'stats') {
+          const statsSig = ownParty
+            .map((m) => `${m.pid}:${m.level}:${m.hp}:${m.evTotal || 0}:${m.ivTotal || 0}`)
+            .join('|');
+          if (statsSig !== this._lastStatsTabSig) {
+            this._lastStatsTabSig = statsSig;
+            this.renderRightPanel();
+          }
+        }
         if (this.activeRightTab === 'items') {
           const fb = this.monitor.readSaveFlagsBlock();
           if (fb) {
@@ -3648,12 +3665,15 @@ class SoulLinkApp {
     this.applyConsoleMode(roomConsole);
 
     if (roomConsole === 'gba') {
-      const targetVersion = this.slNetBridge?.detected
-        ? 'firered_slnet'
-        : (this.romCatalog?.header?.gameVersion || this.bridge.detectedLayout?.version || room.gameVersion);
+      const targetVersion =
+        this.bridge.isFireRedSlNet ||
+        this.slNetBridge?.detected ||
+        this.bridge.detectedLayout?.version === 'firered_slnet'
+          ? 'firered_slnet'
+          : (this.romCatalog?.header?.gameVersion || this.bridge.detectedLayout?.version || room.gameVersion);
       this.bridge.preferredGameVersion = targetVersion;
       this.monitor.setGameVersion(targetVersion);
-      this.coopOverlay.setGameVersion(targetVersion);
+      this.coopOverlay.setGameVersion(targetVersion === 'firered_slnet' ? 'firered' : targetVersion);
     }
 
     const me = this.getMe();
@@ -5585,6 +5605,117 @@ class SoulLinkApp {
           this.renderRightPanel();
         });
       });
+    } else if (this.activeRightTab === 'stats') {
+      const liveParty = !this.isNdsMode() && this.romLoaded && this.bridge.isReady()
+        ? (this._localPartyDetailed?.length ? this._localPartyDetailed : this.monitor.readParty())
+        : [];
+      const party = Array.isArray(liveParty) ? liveParty : [];
+
+      if (this.isNdsMode()) {
+        container.innerHTML = `
+          <div class="eviv-panel" data-testid="eviv-stats-panel">
+            <p class="muted" style="text-align:center; padding:14px 6px;">
+              Painel de EVs e IVs em tempo real disponível para jogos GBA (FireRed / Emerald).
+            </p>
+          </div>
+        `;
+      } else if (!this.romLoaded || party.length === 0) {
+        container.innerHTML = `
+          <div class="eviv-panel" data-testid="eviv-stats-panel">
+            <p class="muted" style="text-align:center; padding:14px 6px;">
+              ${
+                this.romLoaded
+                  ? 'Nenhum Pokémon detectado na equipe ainda. Assim que você receber seu inicial ou capturar um Pokémon, os EVs e IVs aparecerão aqui ao vivo.'
+                  : 'Carregue sua ROM (.gba) para inspecionar EVs, IVs e Nature da equipe em tempo real.'
+              }
+            </p>
+          </div>
+        `;
+      } else {
+        const STAT_ROWS = [
+          { key: 'hp',    label: 'HP',  statKey: 'maxHp' },
+          { key: 'atk',   label: 'Atk', statKey: 'atk' },
+          { key: 'def',   label: 'Def', statKey: 'def' },
+          { key: 'spAtk', label: 'SpA', statKey: 'spAtk' },
+          { key: 'spDef', label: 'SpD', statKey: 'spDef' },
+          { key: 'spd',   label: 'Vel', statKey: 'spd' }
+        ];
+        const STAT_SHORT = { atk: 'Atk', def: 'Def', spAtk: 'SpA', spDef: 'SpD', spd: 'Vel' };
+
+        const cardsHtml = party
+          .map((mon) => {
+            const evs = mon.evs || { hp: 0, atk: 0, def: 0, spAtk: 0, spDef: 0, spd: 0 };
+            const ivs = mon.ivs || { hp: 0, atk: 0, def: 0, spAtk: 0, spDef: 0, spd: 0 };
+            const stats = mon.stats || { maxHp: mon.maxHp || 0, atk: 0, def: 0, spAtk: 0, spDef: 0, spd: 0 };
+            const evTotal = typeof mon.evTotal === 'number'
+              ? mon.evTotal
+              : evs.hp + evs.atk + evs.def + evs.spAtk + evs.spDef + evs.spd;
+            const ivTotal = typeof mon.ivTotal === 'number'
+              ? mon.ivTotal
+              : ivs.hp + ivs.atk + ivs.def + ivs.spAtk + ivs.spDef + ivs.spd;
+            const ivPct = Math.round((ivTotal / 186) * 100);
+            const nat = mon.nature || { name: 'Hardy', up: null, down: null };
+            const natHint = nat.up && nat.down
+              ? `${nat.name} (+${STAT_SHORT[nat.up]}/-${STAT_SHORT[nat.down]})`
+              : `${nat.name} (Neutra)`;
+            const displayName = mon.nickname && mon.nickname.toUpperCase() !== (mon.speciesName || '').toUpperCase()
+              ? `${mon.nickname} (${mon.speciesName})`
+              : (mon.speciesName || `Pokémon #${mon.speciesId}`);
+            const spriteSrc = this.getSpriteUrl(mon.speciesId, mon.speciesName || '');
+
+            const rowsHtml = STAT_ROWS.map((row) => {
+              const iv = ivs[row.key] ?? 0;
+              const ev = evs[row.key] ?? 0;
+              const statVal = stats[row.statKey] ?? '—';
+              const evPct = Math.min(100, Math.round((ev / 252) * 100));
+              const ivClass = iv === 31 ? 'is-perfect' : iv >= 25 ? 'is-high' : iv <= 5 ? 'is-low' : '';
+              const lblClass = nat.up === row.key ? 'is-up' : nat.down === row.key ? 'is-down' : '';
+              return `
+                <div class="eviv-stat-row">
+                  <span class="eviv-stat-label ${lblClass}">${row.label}</span>
+                  <span class="eviv-stat-val">${statVal}</span>
+                  <span class="eviv-iv-pill ${ivClass}" title="IV ${row.label}: ${iv}/31">${iv}</span>
+                  <div class="eviv-ev-bar" title="EV ${row.label}: ${ev}/252">
+                    <div class="eviv-ev-fill" style="width:${evPct}%"></div>
+                  </div>
+                  <span class="eviv-ev-num">${ev}</span>
+                </div>
+              `;
+            }).join('');
+
+            return `
+              <section class="eviv-mon-card">
+                <div class="eviv-mon-head">
+                  <img class="eviv-mon-sprite" src="${escapeHtml(spriteSrc)}" alt="${escapeHtml(mon.speciesName || '')}" loading="lazy" />
+                  <div class="eviv-mon-title-col">
+                    <span class="eviv-mon-name">${escapeHtml(displayName)}</span>
+                    <div class="eviv-mon-sub">
+                      <span>Lv.${mon.level || 1}</span>
+                      <span class="eviv-nature-pill">${escapeHtml(natHint)}</span>
+                    </div>
+                  </div>
+                </div>
+                <div class="eviv-totals-row">
+                  <span>IVs: <strong>${ivTotal}/186</strong> (${ivPct}%)</span>
+                  <span>EVs: <strong>${evTotal}/510</strong></span>
+                </div>
+                <div class="eviv-stat-table">
+                  <div class="eviv-stat-header">
+                    <span>Stat</span>
+                    <span style="text-align:right">Val</span>
+                    <span style="text-align:center">IV</span>
+                    <span>Barra EV</span>
+                    <span style="text-align:right">EV</span>
+                  </div>
+                  ${rowsHtml}
+                </div>
+              </section>
+            `;
+          })
+          .join('');
+
+        container.innerHTML = `<div class="eviv-panel" data-testid="eviv-stats-panel">${cardsHtml}</div>`;
+      }
     } else if (this.activeRightTab === 'rules') {
       const me = this.getMe();
       const isHost = Boolean(me?.isHost);

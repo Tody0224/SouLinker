@@ -179,6 +179,58 @@ export const GEN3_EWRAM_LAYOUTS = [
   { version: 'firered_slnet', countOff: 0x0395F9, partyOff: 0x039854, sb1PtrOff: 0x006F94, sb2PtrOff: 0x006F98, storagePtrOff: 0x006F9C }
 ];
 
+const SLNET_EWRAM_KNOWN_OFF = 0x03C484;
+
+export function hasSlNetMailboxInEwram(heap, ewramBase) {
+  if (!heap || ewramBase === null || ewramBase < 0 || ewramBase + 0x40000 > heap.length) return false;
+  const checkAt = (off) =>
+    off >= 0 &&
+    off + 10 <= 0x40000 &&
+    heap[ewramBase + off] === 0x53 &&
+    heap[ewramBase + off + 1] === 0x4c &&
+    heap[ewramBase + off + 2] === 0x4e &&
+    heap[ewramBase + off + 3] === 0x45 &&
+    heap[ewramBase + off + 4] === 0x54 &&
+    heap[ewramBase + off + 5] === 0x30 &&
+    heap[ewramBase + off + 6] === 0x30 &&
+    heap[ewramBase + off + 7] === 0x31 &&
+    (heap[ewramBase + off + 8] | (heap[ewramBase + off + 9] << 8)) === 1;
+  if (checkAt(SLNET_EWRAM_KNOWN_OFF)) return true;
+  for (let off = 0x1b000; off <= 0x3f7c0; off += 4) {
+    if (heap[ewramBase + off] === 0x53 && checkAt(off)) return true;
+  }
+  return false;
+}
+
+export function isFireRedSlNetRom(romBytes) {
+  if (!romBytes || romBytes.length < 0x100000) return false;
+  // Game code BPRE (FireRed) + ASCII "SLNET001" compiled into ROM
+  if (
+    romBytes[0xac] !== 0x42 ||
+    romBytes[0xad] !== 0x50 ||
+    romBytes[0xae] !== 0x52 ||
+    romBytes[0xaf] !== 0x45
+  ) {
+    return false;
+  }
+  const limit = Math.min(romBytes.length - 8, 0x01000000);
+  for (let i = 0; i < limit; i += 1) {
+    if (
+      romBytes[i] === 0x53 &&
+      romBytes[i + 1] === 0x4c &&
+      romBytes[i + 2] === 0x4e &&
+      romBytes[i + 3] === 0x45 &&
+      romBytes[i + 4] === 0x54 &&
+      romBytes[i + 5] === 0x30 &&
+      romBytes[i + 6] === 0x30 &&
+      romBytes[i + 7] === 0x31
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 const QUETZAL_DEFAULT_COUNT_OFF = 0x0235B5;
 const QUETZAL_DEFAULT_PARTY_OFF = 0x0235B8;
 
@@ -1320,6 +1372,10 @@ export class MgbaBridge {
     this._lastRomFile = file;
     this._cleanRomBytes = cleanBytes;
     this._lastRomBytes = bytes;
+    this.isFireRedSlNet = isFireRedSlNetRom(bytes);
+    if (this.isFireRedSlNet) {
+      this.preferredGameVersion = 'firered_slnet';
+    }
     this.linkCableActive = false;
     this.linkLocalSlot = 1;
     this.linkActivePlayer = 1;
@@ -2034,6 +2090,13 @@ export class MgbaBridge {
       this._cachedRomBase &&
       romHeaderMatchesAt(heap, this._cachedRomBase, this._lastRomBytes)
     ) {
+      if (
+        this.detectedLayout.version !== 'firered_slnet' &&
+        (hasSlNetMailboxInEwram(heap, this.cachedEwramBase) || isFireRedSlNetRom(this._lastRomBytes))
+      ) {
+        this.detectedLayout =
+          GEN3_EWRAM_LAYOUTS.find((l) => l.version === 'firered_slnet') || this.detectedLayout;
+      }
       return true;
     }
 
@@ -2249,12 +2312,15 @@ export class MgbaBridge {
         return;
       }
 
-      // 0) Localização exata via `struct GBAMemory` (`[bios, wram, iwram, rom]`) — 100% imune a offsets deslocados em ROM hacks (Quetzal etc.)
+      // 0) Localização exata via `struct GBAMemory` (`[bios, wram, iwram, rom]`) — 100% imune a offsets deslocados em ROM hacks (Quetzal, FireRed SLNET etc.)
       if (this._lastRomBytes) {
         const exact = scanGbaMemoryStructInHeap(heap, this._lastRomBytes);
         if (exact) {
+          const isSlNet =
+            hasSlNetMailboxInEwram(heap, exact.ewramBase) || isFireRedSlNetRom(this._lastRomBytes);
+          const targetVersion = isSlNet ? 'firered_slnet' : (this.preferredGameVersion || 'emerald');
           const layout =
-            GEN3_EWRAM_LAYOUTS.find((l) => l.version === (this.preferredGameVersion || 'emerald')) ||
+            GEN3_EWRAM_LAYOUTS.find((l) => l.version === targetVersion) ||
             GEN3_EWRAM_LAYOUTS[0];
           this.cachedEwramBase = exact.ewramBase;
           this.cachedIwramBase = exact.iwramBase;
