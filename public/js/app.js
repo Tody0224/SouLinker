@@ -10,6 +10,12 @@ import { LinkCableSyncController } from './emulator/link-cable-sync.js';
 import { Link4HostController } from './emulator/link4-host.js';
 import { Link4GuestController } from './emulator/link4-guest.js';
 import { loadGuestSaveFromStorage } from './emulator/link4-protocol.js';
+import {
+  SouLinkerNetBridge,
+  decodeBase64Bytes,
+  encodeBase64Bytes
+} from './emulator/soulinker-net-bridge.js';
+import { applyBpsPatch, crc32 } from './emulator/bps-patcher.js';
 import { NDS_BUTTON_LIST, NdsBridge } from './emulator/nds-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen5MemoryMonitor } from './emulator/gen5-memory.js';
@@ -345,6 +351,16 @@ class SoulLinkApp {
       onLink4RemoteInput: (msg) => this.handleLink4RemoteInput(msg),
       onLink4Frame: (msg) => this.handleLink4Frame(msg),
       onLink4SaveReceived: (msg) => this.handleLink4SaveReceived(msg),
+      onSlNetPose: (msg) => {
+        if (this.slNetBridge && typeof msg?.pose === 'string') {
+          this.slNetBridge.receivePartnerPose(decodeBase64Bytes(msg.pose));
+        }
+      },
+      onSlNetPkt: (msg) => {
+        if (this.slNetBridge && typeof msg?.pkt === 'string') {
+          this.slNetBridge.receivePartnerPacket(decodeBase64Bytes(msg.pkt));
+        }
+      },
       onError: (msg, code) => {
         if (
           code === 'LINK_ROM_MISMATCH' ||
@@ -415,10 +431,48 @@ class SoulLinkApp {
     this._gen5SpeciesListCache = null;
     this._initTabIdentityAndConnect();
 
+    this.slNetBridge = new SouLinkerNetBridge({
+      bridge: this.bridge,
+      onSendPose: (poseBytes) => {
+        if (!this.room || !this.socket?.connected) return;
+        this.socket.send({
+          type: 'SLNET_POSE',
+          pose: encodeBase64Bytes(poseBytes)
+        });
+      },
+      onSendPacket: (framedBytes) => {
+        if (!this.room || !this.socket?.connected) return;
+        this.socket.send({
+          type: 'SLNET_PKT',
+          pkt: encodeBase64Bytes(framedBytes)
+        });
+      },
+      onStatusChange: ({ detected }) => {
+        if (detected) {
+          this.syncCoopOverlayVisibility();
+          this.showToast('FireRed Co-op (SLNET) detectado! Sincronia nativa PokeMMO ativa.', 'info');
+        }
+      }
+    });
+
     this._pollRamTimer = setInterval(() => this.pollRam(), 750);
     this._pollPoseTimer = setInterval(() => this.pollCoopPose(), 100);
+    this._pollSlNetTimer = setInterval(() => this.tickSlNetBridge(), 16);
 
     window.addEventListener('pagehide', () => this.dispose());
+  }
+
+  tickSlNetBridge() {
+    if (!this.slNetBridge || this.isNdsMode() || this.isLink4Active() || this.bridge?.linkCableActive) return;
+    if (!this.bridge?.romLoaded || this.bridge.mode !== 'WASM') return;
+    const me = this.getMe();
+    const partners = (this.room?.players || []).filter((p) => p.id !== this.playerId && p.connected);
+    this.slNetBridge.setLinkState({
+      connected: Boolean(this.socket?.connected && this.room),
+      localSlot: me?.isHost ? 0 : 1,
+      partnerOnline: partners.length > 0
+    });
+    this.slNetBridge.tick();
   }
 
   _initTabIdentityAndConnect() {
@@ -489,6 +543,10 @@ class SoulLinkApp {
     if (this._pollPoseTimer) {
       clearInterval(this._pollPoseTimer);
       this._pollPoseTimer = null;
+    }
+    if (this._pollSlNetTimer) {
+      clearInterval(this._pollSlNetTimer);
+      this._pollSlNetTimer = null;
     }
     this._cleanupGbaCoopBattleLocal({ restoreParty: true, notify: false });
     this._stopStoryCoopStream({ notify: false });
@@ -810,6 +868,7 @@ class SoulLinkApp {
     if (this.isNdsMode()) return false;
     if (this.isRoomCoop()) return false;
     if (this.bridge?.linkCableActive || this.isLink4Active()) return false;
+    if (this.slNetBridge?.detected) return false;
     if (this.romCatalog?.header?.isQuetzal) return false;
     return true;
   }
@@ -1854,11 +1913,30 @@ class SoulLinkApp {
         this.monitor.resetTracking();
         let overrideBytes = null;
         let randResult = null;
+        let appliedFireRedCoopPatch = false;
         const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
         const wantsRand = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers || randCfg.starters));
 
+        const rawBytes = new Uint8Array(await file.arrayBuffer());
+        let workBytes = rawBytes;
+
+        // Auto-patch Pokémon FireRed (USA) v1.0 retail (CRC32 0xdd88761c) com o mod Co-op SLNET
+        const FIRERED_1_0_CRC32 = 0xdd88761c;
+        if (crc32(workBytes) === FIRERED_1_0_CRC32 && !isQuetzalRom(workBytes, file.name)) {
+          try {
+            const patchResp = await fetch('/patches/firered-coop-slnet.bps', { cache: 'force-cache' });
+            if (patchResp.ok) {
+              const patchBytes = new Uint8Array(await patchResp.arrayBuffer());
+              workBytes = applyBpsPatch(workBytes, patchBytes, { verifySourceCrc: true });
+              overrideBytes = workBytes;
+              appliedFireRedCoopPatch = true;
+            }
+          } catch (patchErr) {
+            console.warn('[FireRed Co-op BPS] Patch não aplicado, seguindo com ROM original:', patchErr?.message || patchErr);
+          }
+        }
+
         if (wantsRand) {
-          let workBytes = new Uint8Array(await file.arrayBuffer());
           if (!isQuetzalRom(workBytes, file.name)) {
             randResult = randomizeGbaRom(workBytes, randCfg);
             if (randResult.applied) {
@@ -1879,8 +1957,13 @@ class SoulLinkApp {
         if (this.bridge.linkCableActive || this._linkStartTimer) {
           this._stopPeerLinkCableLocal({ notifyServer: true, reloadSinglePlayer: false });
         }
+        this.slNetBridge?.reset();
         const info = await this.bridge.loadRomFile(file, overrideBytes);
         info.randomizerResult = randResult;
+        info.fireRedCoopPatched = appliedFireRedCoopPatch;
+        if (appliedFireRedCoopPatch) {
+          this.showToast('Patch FireRed Co-op (PokeMMO + 2v2 SLNET) aplicado automaticamente!', 'info');
+        }
         this.onRomReady(info);
       } catch (err) {
         this.showToast(

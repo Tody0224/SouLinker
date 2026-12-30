@@ -1265,4 +1265,49 @@ test('WebSocket F5 reconnect race: stale socket close does not mark reconnected 
   }
 });
 
+test('HTTP + WebSocket SLNET async co-op: serves mgba-net.wasm and firered-coop-slnet.bps, and relays SLNET_POSE + SLNET_PKT', async () => {
+  const wasmRes = await fetch(`${baseUrl}/vendor/mgba/mgba-net.wasm`);
+  assert.equal(wasmRes.status, 200);
+  const patchRes = await fetch(`${baseUrl}/patches/firered-coop-slnet.bps`);
+  assert.equal(patchRes.status, 200);
+
+  const roomName = `ws-slnet-${Date.now()}`;
+  const p1 = await connectWs();
+  const p2 = await connectWs();
+  try {
+    p1.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'create',
+      playerId: 'sl-p1',
+      playerName: 'Red',
+      roomId: roomName,
+      console: 'gba',
+      format: 'coop2',
+      gameVersion: 'firered'
+    });
+    const created = await p1.nextMessage((m) => m.type === 'ROOM_STATE');
+    p2.sendJson({
+      type: 'JOIN_ROOM',
+      mode: 'join',
+      playerId: 'sl-p2',
+      playerName: 'Leaf',
+      roomId: created.room.roomCode
+    });
+    await p2.nextMessage((m) => m.type === 'ROOM_STATE' && m.room.players.length === 2);
+
+    p1.sendJson({ type: 'SLNET_POSE', pose: 'AwAKAAwAAQAAAAEAAAAAAA==' });
+    const poseOnP2 = await p2.nextMessage((m) => m.type === 'SLNET_POSE');
+    assert.equal(poseOnP2.fromPlayerId, 'sl-p1');
+    assert.equal(poseOnP2.pose, 'AwAKAAwAAQAAAAEAAAAAAA==');
+
+    p2.sendJson({ type: 'SLNET_PKT', pkt: 'IAACAAEAAgA=' });
+    const pktOnP1 = await p1.nextMessage((m) => m.type === 'SLNET_PKT');
+    assert.equal(pktOnP1.fromPlayerId, 'sl-p2');
+    assert.equal(pktOnP1.pkt, 'IAACAAEAAgA=');
+  } finally {
+    p1.close();
+    p2.close();
+  }
+});
+
 

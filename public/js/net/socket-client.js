@@ -104,6 +104,10 @@ export class SoulLinkSocketClient {
           this.handlers.onLink4Frame(msg);
         } else if (msg.type === 'LINK4_SAVE_RECEIVED' && this.handlers.onLink4SaveReceived) {
           this.handlers.onLink4SaveReceived(msg);
+        } else if (msg.type === 'SLNET_POSE' && this.handlers.onSlNetPose) {
+          this.handlers.onSlNetPose(msg);
+        } else if (msg.type === 'SLNET_PKT' && this.handlers.onSlNetPkt) {
+          this.handlers.onSlNetPkt(msg);
         } else if (msg.type === 'ERROR' && this.handlers.onError) {
           if (msg.code === 'ROOM_NOT_FOUND' || msg.code === 'BAD_PASSWORD' || msg.code === 'ROOM_CODE_REQUIRED') {
             this.lastJoinPayload = null;

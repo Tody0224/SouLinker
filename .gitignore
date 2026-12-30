@@ -3,6 +3,8 @@ public/vendor/mgba/*.wasm
 public/vendor/mgba/*.js
 !public/vendor/mgba/mgba-link4.wasm
 !public/vendor/mgba/mgba-link4.js
+!public/vendor/mgba/mgba-net.wasm
+!public/vendor/mgba/mgba-net.js
 .env
 .DS_Store
 users_storage.json

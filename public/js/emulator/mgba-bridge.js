@@ -867,6 +867,8 @@ export class MgbaBridge {
     this._linkRemoteIdentity = null;
     this._lastPersistSaveAt = 0;
     this._persistSaveTimer = null;
+    this._fsSyncInFlight = null;
+    this._fsSyncQueued = false;
     this.cachedEwramBase = null;
     this.cachedIwramBase = null;
     this.detectedLayout = null;
@@ -1467,6 +1469,31 @@ export class MgbaBridge {
     }
   }
 
+  safeFsSync() {
+    if (!this.module || typeof this.module.FSSync !== 'function') {
+      return Promise.resolve();
+    }
+    if (this._fsSyncInFlight) {
+      this._fsSyncQueued = true;
+      return this._fsSyncInFlight;
+    }
+    const run = async () => {
+      try {
+        await this.module.FSSync();
+      } catch {
+        // ignore transient IDB sync error
+      } finally {
+        this._fsSyncInFlight = null;
+        if (this._fsSyncQueued && this.module && typeof this.module.FSSync === 'function') {
+          this._fsSyncQueued = false;
+          this.safeFsSync();
+        }
+      }
+    };
+    this._fsSyncInFlight = run();
+    return this._fsSyncInFlight;
+  }
+
   readLocalSaveBytes() {
     if (this.mode !== 'WASM' || !this.module) return null;
 
@@ -1479,9 +1506,7 @@ export class MgbaBridge {
           try {
             if (this.module.FS) {
               this.module.FS.writeFile('/data/saves/active_rom.sav', copy);
-              if (typeof this.module.FSSync === 'function') {
-                Promise.resolve(this.module.FSSync()).catch(() => {});
-              }
+              this.safeFsSync();
             }
           } catch {}
           return copy;
@@ -1529,9 +1554,7 @@ export class MgbaBridge {
       const data = this.module.FS.readFile(slotSavePath);
       if (!data || data.length === 0) return false;
       this.module.FS.writeFile('/data/saves/active_rom.sav', data);
-      if (typeof this.module.FSSync === 'function') {
-        Promise.resolve(this.module.FSSync()).catch(() => {});
-      }
+      this.safeFsSync();
       return true;
     } catch {
       return false;
@@ -1874,7 +1897,7 @@ export class MgbaBridge {
 
       if (typeof this.module.FSSync === 'function') {
         try {
-          await this.module.FSSync();
+          await this.safeFsSync();
         } catch (err) {
           console.warn('[mGBA Bridge] Falha ao sincronizar limpeza do save:', err);
         }

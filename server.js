@@ -12,7 +12,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 const ROOM_IDLE_TTL_MS = 2 * 60 * 60 * 1000; // 2h sem jogadores conectados -> libera RAM
 const PERSIST_DEBOUNCE_MS = 1500;
-const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.wasm']);
+const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.wasm', '.bps']);
 const IMMUTABLE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ico']);
 
 const MIME_TYPES = {
@@ -1412,6 +1412,36 @@ wss.on('connection', (ws) => {
         }
         broadcastRoom(room);
       }
+      return;
+    }
+
+    if (msg.type === 'SLNET_POSE' && typeof msg.pose === 'string' && msg.pose.length > 0 && msg.pose.length <= 64) {
+      const relayPayload = JSON.stringify({
+        type: 'SLNET_POSE',
+        fromPlayerId: player.id,
+        pose: msg.pose
+      });
+      room.players.forEach((p) => {
+        if (p.id !== player.id && p.connected && p.ws && p.ws.readyState === 1) {
+          if (msg.toPlayerId && p.id !== msg.toPlayerId) return;
+          p.ws.send(relayPayload);
+        }
+      });
+      return;
+    }
+
+    if (msg.type === 'SLNET_PKT' && typeof msg.pkt === 'string' && msg.pkt.length > 0 && msg.pkt.length <= 1536) {
+      const relayPayload = JSON.stringify({
+        type: 'SLNET_PKT',
+        fromPlayerId: player.id,
+        pkt: msg.pkt
+      });
+      room.players.forEach((p) => {
+        if (p.id !== player.id && p.connected && p.ws && p.ws.readyState === 1) {
+          if (msg.toPlayerId && p.id !== msg.toPlayerId) return;
+          p.ws.send(relayPayload);
+        }
+      });
       return;
     }
 
