@@ -202,8 +202,13 @@ class SoulLinkApp {
     this.lobbyMode = 'create';
     this.pendingLobbySubmit = false;
     this.pendingEnterRoomCode = '';
-    this.lastRoomJoinPassword = '';
+    this.lastRoomJoinPassword = sessionStorage.getItem('sl_tab_room_password') || '';
+    this._autoRejoinAttempted = false;
     this.myRooms = this.loadCachedMyRooms();
+
+    if (!this._getAutoRejoinRoomId()) {
+      document.getElementById('lobby-modal')?.classList.remove('hidden');
+    }
 
     if (savedName) {
       const joinNameEl = document.getElementById('input-player-name');
@@ -291,19 +296,21 @@ class SoulLinkApp {
         if (ok) {
           this.requestMyRooms();
         }
-        if (ok && !this.room && !this._isSecondaryTab) {
-          const r = localStorage.getItem('sl_last_room') || (this.autoStart ? 'emerald-coop' : '');
+        if (ok && !this.room) {
+          const r = this._getAutoRejoinRoomId();
           const n = localStorage.getItem('sl_player_name') || 'Treinador';
           const f = localStorage.getItem('sl_last_format') || 'coop2_story';
           const g = localStorage.getItem('sl_game_version') || 'emerald';
           const c = localStorage.getItem('sl_last_console') || (isNdsGameVersion(g) ? 'nds' : 'gba');
           const t = localStorage.getItem('sl_last_team') || 'A';
           if (r) {
+            this._autoRejoinAttempted = true;
             const joinPayload = {
               type: 'JOIN_ROOM',
               playerId: this.playerId,
               playerName: n,
               roomId: r,
+              password: this.lastRoomJoinPassword || '',
               console: c,
               format: f,
               gameVersion: g,
@@ -313,7 +320,9 @@ class SoulLinkApp {
               joinPayload.team = t;
             }
             this.socket.send(joinPayload);
-            document.getElementById('lobby-modal').classList.add('hidden');
+            document.getElementById('lobby-modal')?.classList.add('hidden');
+          } else {
+            document.getElementById('lobby-modal')?.classList.remove('hidden');
           }
         }
       },
@@ -401,8 +410,14 @@ class SoulLinkApp {
             saveBtn.textContent = 'Salvar Alterações';
           }
           if (code === 'ROOM_NOT_FOUND') {
+            if (this._autoRejoinAttempted) {
+              localStorage.removeItem('sl_last_room');
+              sessionStorage.removeItem('sl_tab_room_id');
+              sessionStorage.removeItem('sl_tab_room_password');
+            }
             this.requestMyRooms();
           }
+          this._autoRejoinAttempted = false;
           this.setLobbyError(msg);
           document.getElementById('lobby-modal')?.classList.remove('hidden');
           return;
@@ -420,7 +435,7 @@ class SoulLinkApp {
     this.applyNdsLayout(this.ndsLayout);
     this.applyShader(this.activeShaderId, { persist: false });
     this.applyTouchPadVisibility(this.touchPadHidden, { save: false });
-    this.applyConsoleMode('gba');
+    this.applyConsoleMode(this._getAutoRejoinRoomId() ? savedConsole : 'gba');
     this.updateLobbyFormatVisibility();
     this.updateRoutePanelVisibility(false);
     this.updateFastForwardUi(1);
@@ -476,9 +491,19 @@ class SoulLinkApp {
     this.slNetBridge.tick();
   }
 
+  _getAutoRejoinRoomId() {
+    const tabRoom = sessionStorage.getItem('sl_tab_room_id') || '';
+    if (tabRoom) return tabRoom;
+    if (this._isSecondaryTab) return '';
+    return localStorage.getItem('sl_last_room') || (this.autoStart ? 'emerald-coop' : '');
+  }
+
   _initTabIdentityAndConnect() {
     const startSocket = () => {
       sessionStorage.setItem('sl_tab_player_id', this.playerId);
+      if (!this._getAutoRejoinRoomId() && !this.room) {
+        document.getElementById('lobby-modal')?.classList.remove('hidden');
+      }
       if (this._tabChannel) {
         this._tabChannel.onmessage = (ev) => {
           const data = ev.data;
@@ -1047,6 +1072,8 @@ class SoulLinkApp {
       if (savedLastRoom && (savedLastRoom === deletedCode || savedLastRoom === deletedId)) {
         localStorage.removeItem('sl_last_room');
       }
+      sessionStorage.removeItem('sl_tab_room_id');
+      sessionStorage.removeItem('sl_tab_room_password');
 
       const headerTitle = document.getElementById('header-room-title');
       if (headerTitle) headerTitle.textContent = 'Sem Sala';
@@ -3640,6 +3667,12 @@ class SoulLinkApp {
     const fixedCode = room.roomCode || room.displayName || room.id;
     if (fixedCode && !/^[0-9a-f]{16}$/i.test(fixedCode)) {
       localStorage.setItem('sl_last_room', fixedCode);
+      sessionStorage.setItem('sl_tab_room_id', fixedCode);
+      if (this.lastRoomJoinPassword) {
+        sessionStorage.setItem('sl_tab_room_password', this.lastRoomJoinPassword);
+      } else {
+        sessionStorage.removeItem('sl_tab_room_password');
+      }
       this.socket.lastJoinPayload = {
         type: 'JOIN_ROOM',
         mode: 'join',
@@ -3648,6 +3681,11 @@ class SoulLinkApp {
         roomId: fixedCode,
         password: this.lastRoomJoinPassword || ''
       };
+    }
+
+    if (this._autoRejoinAttempted) {
+      this._autoRejoinAttempted = false;
+      document.getElementById('lobby-modal')?.classList.add('hidden');
     }
 
     if (this.pendingLobbySubmit) {

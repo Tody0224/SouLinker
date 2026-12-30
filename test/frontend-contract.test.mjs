@@ -30,6 +30,10 @@ test('HTML contract preserves all GBA, Nintendo DS, Lobby, and Mobile MyBoy! con
 
   // Zero external CDN script/stylesheet tags that would break under COEP: require-corp
   assert.equal(/<(script|link)[^>]+https?:\/\//i.test(html), false, 'index.html não deve carregar scripts/CSS externos');
+  assert.ok(
+    /<div\s+id="lobby-modal"\s+class="[^"]*\bhidden\b[^"]*"/.test(html),
+    'lobby-modal deve iniciar oculto no HTML para não piscar no F5 quando já há sala salva em cache'
+  );
 
   // Required DOM IDs across Lobby, GBA, Nintendo DS, and Mobile MyBoy! UI
   const requiredIds = [
