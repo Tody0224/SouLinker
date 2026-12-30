@@ -2109,6 +2109,14 @@ export class MgbaBridge {
       return true;
     }
 
+    if (
+      this.detectedLayout.version !== 'firered_slnet' &&
+      (hasSlNetMailboxInEwram(heap, this.cachedEwramBase) || isFireRedSlNetRom(this._lastRomBytes))
+    ) {
+      this.detectedLayout =
+        GEN3_EWRAM_LAYOUTS.find((l) => l.version === 'firered_slnet') || this.detectedLayout;
+    }
+
     const hasValidIwram = this.cachedIwramBase !== null && this.cachedIwramBase + 0x8000 <= heap.length;
     if (hasValidIwram) {
       const ptrOffs = this.detectedLayout.altSb1PtrOffs?.length
@@ -2225,7 +2233,8 @@ export class MgbaBridge {
   _scanIwramChunkBudgeted(heap, ewramBase, layout, budgetMs = 2.5) {
     if (!heap || ewramBase === null || !layout || heap.length < 0x8000) return null;
     const maxBase = heap.length - 0x8000;
-    const { sb1PtrOff, sb2PtrOff, storagePtrOff, partyOff } = layout;
+    const { sb1PtrOff, altSb1PtrOffs, partyOff } = layout;
+    const candidateSb1Offs = altSb1PtrOffs?.length ? [sb1PtrOff, ...altSb1PtrOffs] : [sb1PtrOff];
     const isQuetzal = Boolean(this.isQuetzal);
     const partyOtId = readU32LE(heap, ewramBase + (isQuetzal ? QUETZAL_DEFAULT_PARTY_OFF : partyOff) + 0x04);
 
@@ -2237,20 +2246,22 @@ export class MgbaBridge {
     let fallback = null;
     while (base <= maxBase) {
       if ((base & 0xfff) !== 0) {
-        const sb1 = readU32LE(heap, base + sb1PtrOff);
-        const sb2 = readU32LE(heap, base + sb2PtrOff);
-        const storage = readU32LE(heap, base + storagePtrOff);
-        if (
-          isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
-          isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage, { isQuetzal })
-        ) {
-          const sb2Local = ewramBase + (sb2 & 0x03ffff);
-          const trainerId = readU32LE(heap, sb2Local + 0x0a);
-          if (partyOtId === 0 || trainerId === partyOtId) {
-            this._iwramDeepCursor = 0;
-            return base;
+        for (const ptrOff of candidateSb1Offs) {
+          const sb1 = readU32LE(heap, base + ptrOff);
+          const sb2 = readU32LE(heap, base + ptrOff + 4);
+          const storage = readU32LE(heap, base + ptrOff + 8);
+          if (
+            isValidSaveBlockPtrTriple(sb1, sb2, storage) &&
+            isValidGen3SaveBlockDataAt(heap, ewramBase, sb1, sb2, storage, { isQuetzal })
+          ) {
+            const sb2Local = ewramBase + (sb2 & 0x03ffff);
+            const trainerId = readU32LE(heap, sb2Local + 0x0a);
+            if (partyOtId === 0 || trainerId === partyOtId) {
+              this._iwramDeepCursor = 0;
+              return base;
+            }
+            if (fallback === null) fallback = base;
           }
-          if (fallback === null) fallback = base;
         }
       }
       base += 8;

@@ -238,6 +238,36 @@ const KANTO_OVERWORLD_MAP_TO_ROUTE = {
   0: 88, 1: 89, 2: 90, 3: 91, 4: 92, 5: 94, 6: 93, 7: 96, 8: 97, 9: 98, 10: 95
 };
 
+const KANTO_INDOOR_GROUP_TO_ROUTE = {
+  4: 88,  // Pallet Town (Casa, Lab Prof. Oak)
+  5: 89,  // Viridian City (PokéCenter, Mart, Ginásio, Escola)
+  6: 90,  // Pewter City
+  7: 91,  // Cerulean City
+  8: 92,  // Lavender Town
+  9: 94,  // Vermilion City
+  10: 93, // Celadon City
+  11: 96, // Fuchsia City
+  12: 97, // Cinnabar Island
+  13: 98, // Indigo Plateau
+  14: 95, // Saffron City
+  15: 102, // Route 2 (Entradas Viridian Forest / Casa)
+  16: 104, // Route 4 (PokéCenter)
+  17: 105, // Route 5
+  18: 106, // Route 6
+  19: 107, // Route 7
+  20: 108, // Route 8
+  21: 110, // Route 10
+  22: 111, // Route 11
+  23: 112, // Route 12
+  24: 115, // Route 15
+  25: 116, // Route 16
+  26: 118, // Route 18
+  27: 119, // Route 19
+  28: 122, // Route 22
+  29: 123, // Route 23
+  30: 125  // Route 25
+};
+
 /**
  * Converte (mapGroup, mapNum) de SaveBlock1 para o ID de rota da tabela oficial da Gen 3.
  */
@@ -250,6 +280,9 @@ export function mapCoordsToRouteId(gameVersion, mapGroup, mapNum) {
       if (mapNum >= 19 && mapNum <= 43) {
         return 101 + (mapNum - 19);
       }
+    }
+    if (KANTO_INDOOR_GROUP_TO_ROUTE[mapGroup] !== undefined) {
+      return KANTO_INDOOR_GROUP_TO_ROUTE[mapGroup];
     }
     if (mapGroup === 1) {
       if (mapNum === 0) return 131; // Viridian Forest

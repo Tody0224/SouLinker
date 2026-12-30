@@ -25,7 +25,7 @@ export const TRANSLATIONS = {
     chooseGamePrompt: 'Escolha um jogo para acompanhar suas rotas',
     tabCurrentRoute: 'Rota Atual',
     tabAllRoutes: 'Todas',
-    tabDeadRoutes: 'Mortas',
+    tabDeadRoutes: 'Cemitério',
     searchRoutePlaceholder: 'Buscar rota...',
     statsSummary: '{open} livres · {active} ativas · {dead} mortas',
     teamPrefix: 'Time {team} · ',
@@ -42,7 +42,7 @@ export const TRANSLATIONS = {
     emptyRoutes: 'Nenhuma rota encontrada.',
     failedLabel: 'Falhou',
     speciesOfRoute: 'Espécies da Rota',
-    extractedFromRom: 'Extraído da ROM',
+    extractedFromRom: '',
 
     // Console overlays & toolbar
     loadGbaRomTitle: 'Carregar ROM de Pokémon (.gba)',
@@ -71,7 +71,7 @@ export const TRANSLATIONS = {
     // Right sidebar tabs
     rightTabCoop: 'Co-op',
     rightTabTeams: 'Times',
-    rightTabItems: 'Itens',
+    rightTabItems: 'Radar',
     rightTabStats: 'EV/IV',
     rightTabRules: 'Regras',
     rightTabLog: 'Log',
@@ -160,7 +160,7 @@ export const TRANSLATIONS = {
     chooseGamePrompt: 'Load a game to track your routes',
     tabCurrentRoute: 'Current',
     tabAllRoutes: 'All',
-    tabDeadRoutes: 'Dead',
+    tabDeadRoutes: 'Graveyard',
     searchRoutePlaceholder: 'Search route...',
     statsSummary: '{open} open · {active} active · {dead} dead',
     teamPrefix: 'Team {team} · ',
@@ -177,7 +177,7 @@ export const TRANSLATIONS = {
     emptyRoutes: 'No routes found.',
     failedLabel: 'Failed',
     speciesOfRoute: 'Route Encounters',
-    extractedFromRom: 'From ROM',
+    extractedFromRom: '',
 
     // Console overlays & toolbar
     loadGbaRomTitle: 'Load Pokémon ROM (.gba)',
@@ -206,7 +206,7 @@ export const TRANSLATIONS = {
     // Right sidebar tabs
     rightTabCoop: 'Co-op',
     rightTabTeams: 'Teams',
-    rightTabItems: 'Items',
+    rightTabItems: 'Radar',
     rightTabStats: 'EV/IV',
     rightTabRules: 'Rules',
     rightTabLog: 'Log',

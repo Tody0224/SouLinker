@@ -228,18 +228,25 @@ export class Gen3MemoryMonitor {
 
     const primarySb1 = this.readU32(this.offsets.saveBlock1Ptr);
     const primarySb2 = this.readU32(this.offsets.saveBlock2Ptr);
-    if (isEwramPtr(primarySb1) || isEwramPtr(primarySb2)) {
+    const primaryStorage = this.readU32(this.offsets.pokemonStoragePtr);
+    if (isEwramPtr(primarySb1) || isEwramPtr(primarySb2) || isEwramPtr(primaryStorage)) {
       return {
         sb1Addr: isEwramPtr(primarySb1) ? primarySb1 : 0,
-        sb2Addr: isEwramPtr(primarySb2) ? primarySb2 : 0
+        sb2Addr: isEwramPtr(primarySb2) ? primarySb2 : 0,
+        storageAddr: isEwramPtr(primaryStorage) ? primaryStorage : 0
       };
     }
 
     if (this._resolvedSbPtrs) {
       const sb1Addr = this.readU32(this._resolvedSbPtrs.sb1PtrAddr);
       const sb2Addr = this.readU32(this._resolvedSbPtrs.sb2PtrAddr);
+      const storageAddr = this.readU32(this._resolvedSbPtrs.sb2PtrAddr + 4);
       if (isEwramPtr(sb1Addr)) {
-        return { sb1Addr, sb2Addr: isEwramPtr(sb2Addr) ? sb2Addr : 0 };
+        return {
+          sb1Addr,
+          sb2Addr: isEwramPtr(sb2Addr) ? sb2Addr : 0,
+          storageAddr: isEwramPtr(storageAddr) ? storageAddr : 0
+        };
       }
       this._resolvedSbPtrs = null;
     }
@@ -264,7 +271,7 @@ export class Gen3MemoryMonitor {
         sb2 !== storage
       ) {
         this._resolvedSbPtrs = cand;
-        return { sb1Addr: sb1, sb2Addr: sb2 };
+        return { sb1Addr: sb1, sb2Addr: sb2, storageAddr: storage };
       }
     }
 
@@ -294,7 +301,7 @@ export class Gen3MemoryMonitor {
         sb1PtrAddr: 0x03004000 + off,
         sb2PtrAddr: 0x03004000 + off + 4
       };
-      return { sb1Addr: sb1, sb2Addr: sb2 };
+      return { sb1Addr: sb1, sb2Addr: sb2, storageAddr: storage };
     }
     return null;
   }
@@ -666,7 +673,7 @@ export class Gen3MemoryMonitor {
   readPcBoxes() {
     if (this.isQuetzal) return [];
 
-    const storagePtr = this.readU32(this.offsets.pokemonStoragePtr);
+    const storagePtr = this.resolveSaveBlockPtrs()?.storageAddr || this.readU32(this.offsets.pokemonStoragePtr);
     if (storagePtr < 0x02000000 || storagePtr > 0x0203F000) return [];
 
     // Em Gen 3 (Emerald / FireRed), offset 0x00 é currentBox (4 bytes) e 0x04 inicia Box 1
@@ -765,13 +772,17 @@ export class Gen3MemoryMonitor {
       return mapCoordsToRouteId(this.gameVersion, loc[0], loc[1]);
     }
 
-    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    const ptrs = this.resolveSaveBlockPtrs();
+    if (!ptrs || !ptrs.sb1Addr) return null;
+    const sb1Addr = ptrs.sb1Addr;
     if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
 
     const loc = this.bridge.readBytes(sb1Addr + 0x04, 2);
     if (!loc || loc.length < 2) return null;
+    if (loc[0] > 45 || loc[1] > 140) return null;
 
-    return mapCoordsToRouteId(this.gameVersion, loc[0], loc[1]);
+    const routeGameVersion = this.gameVersion === 'firered_slnet' ? 'firered' : this.gameVersion;
+    return mapCoordsToRouteId(routeGameVersion, loc[0], loc[1]);
   }
 
   /**
@@ -1247,20 +1258,25 @@ export class Gen3MemoryMonitor {
 
   /**
    * Libera automaticamente um Pokémon da Party (com compactação segura) ou da Box do PC.
-   * Recusa zerar o último Pokémon da equipe para evitar travamento no emulador.
+   * Recusa alterar a Party durante combate (evita softlock de índice em batalha) e
+   * recusa zerar o último Pokémon da equipe para evitar travamento no emulador.
    */
-  releasePokemon(routeId, pid = null) {
+  releasePokemon(routeId, pid = null, { allowInBattle = false } = {}) {
     if (!this.bridge.isReady()) {
       return { released: false, reason: 'NOT_READY' };
+    }
+    if (!allowInBattle && (this.slNetCoopBattleActive || this.isInActiveBattle())) {
+      return { released: false, reason: 'IN_BATTLE' };
     }
 
     const rawCount = this.readU8(this.offsets.partyCount);
     const party = this.readParty();
-    const partyIdx = party.findIndex((p) => (pid && p.pid === pid) || p.routeId === routeId);
+    const ownParty = party.filter((p) => !this.injectedPartnerPids.has(p.pid));
+    const partyIdx = ownParty.findIndex((p) => (pid && p.pid === pid) || p.routeId === routeId);
 
     if (partyIdx >= 0) {
-      const target = party[partyIdx];
-      if (rawCount <= 1 || party.length <= 1) {
+      const target = ownParty[partyIdx];
+      if (rawCount <= 1 || ownParty.length <= 1) {
         return { released: false, reason: 'LAST_PARTY_MON', pokemon: target };
       }
 

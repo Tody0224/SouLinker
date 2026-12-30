@@ -550,3 +550,136 @@ test('SouLinkerNetBridge.getLocalPose + Gen3MemoryMonitor firered_slnet alternat
   const foundIwram = scanIwramInHeap(heap, 0x20000, slLayout, { deep: false });
   assert.equal(foundIwram, 0x60000, 'scanIwramInHeap deve localizar IWRAM tanto em 0x006F94 quanto em 0x006E58');
 });
+
+test('readCurrentRouteId e mapCoordsToRouteId acompanham rota atual em FireRed SLNET e interiores', async () => {
+  const { Gen3MemoryMonitor } = await import('../public/js/emulator/gen3-memory.js');
+  const { mapCoordsToRouteId } = await import('../public/js/data/routes-gen3.js');
+
+  assert.equal(mapCoordsToRouteId('firered', 5, 4), 89, 'Centro Pokémon de Viridian (5:4) deve mapear para Viridian City (89)');
+  assert.equal(mapCoordsToRouteId('firered_slnet', 4, 3), 88, 'Lab do Prof. Oak (4:3) deve mapear para Pallet Town (88)');
+  assert.equal(mapCoordsToRouteId('firered', 15, 0), 102, 'Portão de Viridian Forest (15:0) deve mapear para Route 2 (102)');
+
+  const ewram = new Uint8Array(256 * 1024);
+  const iwram = new Uint8Array(32 * 1024);
+  const sb1Off = 0x10000;
+  const sb2Off = 0x14000;
+  const storOff = 0x18000;
+  const dvIwram = new DataView(iwram.buffer);
+  dvIwram.setUint32(0x6f94, 0x02000000 + sb1Off, true);
+  dvIwram.setUint32(0x6f98, 0x02000000 + sb2Off, true);
+  dvIwram.setUint32(0x6f9c, 0x02000000 + storOff, true);
+
+  const memBridge = {
+    isReady: () => true,
+    readBytes(addr, len) {
+      if ((addr >>> 24) === 0x02) return ewram.subarray(addr & 0x3ffff, (addr & 0x3ffff) + len);
+      if ((addr >>> 24) === 0x03) return iwram.subarray(addr & 0x7fff, (addr & 0x7fff) + len);
+      return null;
+    }
+  };
+
+  const mon = new Gen3MemoryMonitor(memBridge, 'firered_slnet');
+
+  // Personagem na Route 2 (3:20 -> routeId 102)
+  ewram[sb1Off + 0x04] = 3;
+  ewram[sb1Off + 0x05] = 20;
+  assert.equal(mon.readCurrentRouteId(), 102, 'readCurrentRouteId deve detectar Route 2 (102) via fallback 0x03006F94');
+
+  // Personagem entra no Centro Pokémon de Viridian (5:4 -> routeId 89)
+  ewram[sb1Off + 0x04] = 5;
+  ewram[sb1Off + 0x05] = 4;
+  assert.equal(mon.readCurrentRouteId(), 89, 'readCurrentRouteId deve manter Viridian City (89) dentro do Centro Pokémon');
+});
+
+test('Gen3MemoryMonitor.releasePokemon bloqueia alteração da party em combate e protege último mon próprio no Co-op', async () => {
+  const { GEN3_OFFSETS, Gen3MemoryMonitor } = await import('../public/js/emulator/gen3-memory.js');
+  const { encodeGbaString } = await import('../public/js/data/routes-gen3.js');
+
+  const buildPartyMon = ({ pid, otId = 12345, speciesId = 7, metLocation = 88, hp = 15, maxHp = 20 }) => {
+    const mon = new Uint8Array(100);
+    const mv = new DataView(mon.buffer);
+    mv.setUint32(0x00, pid, true);
+    mv.setUint32(0x04, otId, true);
+    mon.set(encodeGbaString('MON', 10), 0x08);
+    mon[0x12] = 2;
+    mon[0x13] = 0x02;
+    const sub = new Uint8Array(48);
+    const sv = new DataView(sub.buffer);
+    const orders = [
+      'GAEM', 'GAME', 'GEAM', 'GEMA', 'GMAE', 'GMEA',
+      'AGEM', 'AGME', 'AEGM', 'AEMG', 'AMGE', 'AMEG',
+      'EGAM', 'EGMA', 'EAGM', 'EAMG', 'EMGA', 'EMAG',
+      'MGAE', 'MGEA', 'MAGE', 'MAEG', 'MEGA', 'MEAG'
+    ];
+    const ord = orders[pid % 24];
+    const gOff = ord.indexOf('G') * 12;
+    const mOff = ord.indexOf('M') * 12;
+    sv.setUint16(gOff + 0x00, speciesId, true);
+    sv.setUint32(gOff + 0x04, 100, true);
+    sub[mOff + 0x01] = metLocation;
+    let sum = 0;
+    for (let i = 0; i < 48; i += 2) sum = (sum + sv.getUint16(i, true)) & 0xffff;
+    mv.setUint16(0x1c, sum, true);
+    const key = (pid ^ otId) >>> 0;
+    for (let i = 0; i < 48; i += 4) mv.setUint32(0x20 + i, (sv.getUint32(i, true) ^ key) >>> 0, true);
+    mon[0x54] = 5;
+    mv.setUint16(0x56, hp, true);
+    mv.setUint16(0x58, maxHp, true);
+    return mon;
+  };
+
+  const ewram = new Uint8Array(256 * 1024);
+  const iwram = new Uint8Array(32 * 1024);
+  const offsets = GEN3_OFFSETS.firered_slnet;
+  const off = (addr) => addr & 0x3ffff;
+
+  const memBridge = {
+    isReady: () => true,
+    readBytes(addr, len) {
+      if ((addr >>> 24) === 0x02) return ewram.subarray(addr & 0x3ffff, (addr & 0x3ffff) + len);
+      if ((addr >>> 24) === 0x03) return iwram.subarray(addr & 0x7fff, (addr & 0x7fff) + len);
+      return null;
+    },
+    writeBytes(addr, arr) {
+      if ((addr >>> 24) === 0x02) ewram.set(arr, addr & 0x3ffff);
+      else if ((addr >>> 24) === 0x03) iwram.set(arr, addr & 0x7fff);
+    }
+  };
+
+  const mon = new Gen3MemoryMonitor(memBridge, 'firered_slnet');
+  const dvEwram = new DataView(ewram.buffer);
+
+  // Equipe com 2 Pokémon: Squirtle (rota 88, vivo) e Pidgey (rota 102, HP 0)
+  ewram[off(offsets.partyCount)] = 2;
+  ewram.set(buildPartyMon({ pid: 1001, speciesId: 7, metLocation: 88, hp: 20, maxHp: 20 }), off(offsets.partyBase));
+  ewram.set(buildPartyMon({ pid: 1002, speciesId: 16, metLocation: 102, hp: 0, maxHp: 18 }), off(offsets.partyBase + 100));
+
+  // Em combate ativo: releasePokemon deve recusar alterar a party para evitar softlock
+  dvEwram.setUint32(off(offsets.battleTypeFlags), 0x0001, true);
+  ewram[off(offsets.battleOutcome)] = 0;
+  const inBattleRes = mon.releasePokemon(102, 1002);
+  assert.equal(inBattleRes.released, false);
+  assert.equal(inBattleRes.reason, 'IN_BATTLE');
+  assert.equal(ewram[off(offsets.partyCount)], 2, 'Party não deve ser alterada no meio da batalha');
+
+  // Mesmo fora de battleOutcome, se slNetCoopBattleActive estiver ativo, deve recusar
+  ewram[off(offsets.battleOutcome)] = 1;
+  mon.setSlNetCoopBattleActive(true);
+  assert.equal(mon.releasePokemon(102, 1002).reason, 'IN_BATTLE');
+
+  // Ao fim do combate, libera o Pokémon nocauteado sem travamento
+  mon.setSlNetCoopBattleActive(false);
+  const afterBattleRes = mon.releasePokemon(102, 1002);
+  assert.equal(afterBattleRes.released, true);
+  assert.equal(afterBattleRes.location, 'PARTY');
+  assert.equal(ewram[off(offsets.partyCount)], 1);
+
+  // Se houver um slot temporário de parceiro injetado, não deve deixar apagar o único mon próprio
+  ewram[off(offsets.partyCount)] = 2;
+  ewram.set(buildPartyMon({ pid: 9999, otId: 777, speciesId: 1, metLocation: 88, hp: 19, maxHp: 19 }), off(offsets.partyBase + 100));
+  mon.setInjectedPartnerPids([9999]);
+  const lastOwnRes = mon.releasePokemon(88, 1001);
+  assert.equal(lastOwnRes.released, false);
+  assert.equal(lastOwnRes.reason, 'LAST_PARTY_MON');
+});
+

@@ -34,7 +34,7 @@ const MIME_TYPES = {
 };
 
 const FORMAT_META = {
-  'coop2_story': { label: 'História Co-op em Dupla (2 Jogadores)', isCoop: true, isStoryCoop: true, maxPlayers: 2, teams: [] },
+  'coop2_story': { label: 'Modo Cooperativo', isCoop: true, isStoryCoop: true, maxPlayers: 2, teams: [] },
   '2v2': { label: '2v2 (2 Duplas)', isCoop: false, teams: ['A', 'B'], perTeam: 2, maxPlayers: 4 },
   '2v2v2': { label: '2v2v2 (3 Duplas)', isCoop: false, teams: ['A', 'B', 'C'], perTeam: 2, maxPlayers: 6 },
   '3v3': { label: '3v3 (2 Trios)', isCoop: false, teams: ['A', 'B'], perTeam: 3, maxPlayers: 6 },

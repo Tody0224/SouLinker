@@ -165,6 +165,7 @@ class SoulLinkApp {
     this._gen5RandRoutesCache = { key: '', routes: null };
     this._confirmCallback = null;
     this._isResettingSaveOnDefeat = false;
+    this._pendingAutoReleases = [];
     this._lastRandomizerSig = '';
     this._coopStreamTimer = null;
     this._coopStreamSeq = 0;
@@ -1286,7 +1287,7 @@ class SoulLinkApp {
       const headerTitle = document.getElementById('header-room-title');
       if (headerTitle) headerTitle.textContent = 'Sem Sala';
       const headerFormat = document.getElementById('header-format-badge');
-      if (headerFormat) headerFormat.textContent = 'História Co-op em Dupla';
+      if (headerFormat) headerFormat.textContent = 'Modo Cooperativo';
       document.getElementById('header-team-badge')?.classList.add('hidden');
       document.getElementById('header-team-sep')?.classList.add('hidden');
       const rightContent = document.getElementById('right-panel-content');
@@ -1664,8 +1665,17 @@ class SoulLinkApp {
 
   getRouteNameById(routeId) {
     if (routeId === null || routeId === undefined) return 'Mapa desconhecido';
+    const idNum = Number(routeId);
     const map = this.getRouteNameMap(this.getActiveGameVersion());
-    return map.get(Number(routeId)) || `Rota #${routeId}`;
+    if (map.has(idNum)) return map.get(idNum);
+    const extraKantoTowns = {
+      90: 'Pewter City',
+      92: 'Lavender Town',
+      95: 'Saffron City',
+      98: 'Indigo Plateau'
+    };
+    if (extraKantoTowns[idNum]) return extraKantoTowns[idNum];
+    return `Rota #${routeId}`;
   }
 
   getPoseLocationName(pose) {
@@ -2726,6 +2736,10 @@ class SoulLinkApp {
     if (this.partnerStates.size > 0) {
       this.updateCoopHudStatus();
     }
+
+    if (this._pendingAutoReleases?.length > 0 && !this._isGbaCombatActiveForAutoRelease() && this.bridge.isReady()) {
+      this._flushPendingAutoReleases();
+    }
   }
 
   handlePartnerPos(msg) {
@@ -3471,6 +3485,7 @@ class SoulLinkApp {
     this.syncGbaDualCoopUi();
     this.updateCoopHudStatus();
     this.renderRightPanel();
+    this._flushPendingAutoReleases();
     this.showToast(
       aborted
         ? 'Batalha em Dupla encerrada e equipes restauradas.'
@@ -3724,6 +3739,7 @@ class SoulLinkApp {
     this.syncGbaDualCoopUi();
     this.updateCoopHudStatus();
     this.renderRightPanel();
+    this._flushPendingAutoReleases();
 
     if (msg?.aborted) {
       this.showToast('Batalha em Dupla encerrada pelo parceiro. Seu jogo foi retomado.', 'warning');
@@ -3911,9 +3927,16 @@ class SoulLinkApp {
     });
 
     if (state) {
-      if (state.currentRouteId !== null && state.currentRouteId !== undefined && state.currentRouteId !== this.currentRouteId) {
-        this.currentRouteId = state.currentRouteId;
+      const effectiveRouteId =
+        state.currentRouteId !== null && state.currentRouteId !== undefined
+          ? state.currentRouteId
+          : (this._readEffectiveLocalPose()?.routeId ?? null);
+      if (effectiveRouteId !== null && effectiveRouteId !== undefined && effectiveRouteId !== this.currentRouteId) {
+        this.currentRouteId = effectiveRouteId;
         this.renderRouteMonitor();
+        if (this.activeRightTab === 'teams' || this.activeRightTab === 'items') {
+          this.renderRightPanel();
+        }
       }
 
       if (this.isStoryCoopHost() && Boolean(state.isDoubleBattle) !== this._lastDoubleBattleActive) {
@@ -3963,6 +3986,9 @@ class SoulLinkApp {
           this._syncLocalRawPartyToServer();
           this._syncLocalStoryProgressToServer();
         }
+        if (!state.inBattle && !slNetInBattle && !this._coopBattleActiveAsLeader && !this._coopBattleActiveAsPartner) {
+          this._flushPendingAutoReleases();
+        }
       }
     }
   }
@@ -4010,6 +4036,7 @@ class SoulLinkApp {
       this._coopGuestGbaCtx = null;
       this._lastLinkCableActive = false;
       this._lastDoubleBattleActive = false;
+      this._pendingAutoReleases = [];
       this.partnerStates.clear();
       this.coopOverlay.clearPartners();
       this.monitor.resetTracking();
@@ -4105,7 +4132,10 @@ class SoulLinkApp {
     }
 
     document.getElementById('header-room-title').textContent = fixedCode;
-    document.getElementById('header-format-badge').textContent = `${room.formatMeta.label} (${consoleLabel} · ${gameLabel})`;
+    document.getElementById('header-format-badge').textContent =
+      room.format === 'coop2_story' || room.formatMeta?.isStoryCoop
+        ? 'Modo Cooperativo'
+        : `${room.formatMeta.label} (${consoleLabel} · ${gameLabel})`;
     this.updateRandomizerUiNotes();
 
     const teamBadge = document.getElementById('header-team-badge');
@@ -4798,6 +4828,7 @@ class SoulLinkApp {
     this.lastPoseSignature = '';
     this._lastRawPartySig = '';
     this._lastStoryProgressSig = '';
+    this._pendingAutoReleases = [];
     this.monitor.resetTracking();
     this.gen5Monitor.resetTracking();
     if (this.room && this.socket?.connected) {
@@ -4896,33 +4927,91 @@ class SoulLinkApp {
     this.showToast(`Apelido sincronizado com o Soul Link: "${cmd.nickname}".`, 'info');
   }
 
+  _isGbaCombatActiveForAutoRelease() {
+    if (this.isNdsMode()) return false;
+    if (
+      this._coopBattleActiveAsLeader ||
+      this._coopBattleActiveAsPartner ||
+      this._slNetPendingLeaderStart ||
+      this.slNetBridge?.isInCoopBattle() ||
+      this.localPose?.inBattle
+    ) {
+      return true;
+    }
+    if (this.romLoaded && this.bridge?.isReady() && this.monitor?.isInActiveBattle()) {
+      return true;
+    }
+    return false;
+  }
+
+  _queueAutoRelease(cmd) {
+    if (!cmd) return;
+    if (!Array.isArray(this._pendingAutoReleases)) {
+      this._pendingAutoReleases = [];
+    }
+    const key = `${cmd.routeId}:${cmd.pid ?? ''}:${cmd.originPlayerId ?? ''}`;
+    if (this._pendingAutoReleases.some((item) => `${item.routeId}:${item.pid ?? ''}:${item.originPlayerId ?? ''}` === key)) {
+      return;
+    }
+    this._pendingAutoReleases.push({ ...cmd });
+  }
+
+  _executeAutoReleaseCommand(cmd) {
+    if (!cmd) return false;
+    if (!this.isNdsMode() && this.bridge.isReady()) {
+      const me = this.getMe();
+      const targetPid = cmd.originPlayerId && me?.id === cmd.originPlayerId ? cmd.pid : null;
+      const result = this.monitor.releasePokemon(cmd.routeId, targetPid);
+      if (result.released) {
+        const where = result.location === 'PC' ? 'Box' : 'Equipe';
+        this.showToast(
+          `Release automático (${cmd.routeName}): ${result.pokemon.nickname || result.pokemon.speciesName} foi liberado (${where}).`,
+          'danger'
+        );
+        return true;
+      }
+      if (result.reason === 'IN_BATTLE') {
+        this._queueAutoRelease(cmd);
+        return false;
+      }
+      if (result.reason === 'LAST_PARTY_MON') {
+        this.showToast(
+          `Release automático (${cmd.routeName}): ${result.pokemon.nickname || result.pokemon.speciesName} é o único Pokémon da equipe. Capture ou retire outro para liberá-lo manualmente.`,
+          'danger'
+        );
+        return true;
+      }
+    }
+
+    this.showToast(
+      `Release automático (${cmd.routeName}): ${cmd.victimName} de ${cmd.causedBy} foi nocauteado. Vínculo liberado automaticamente para você e a dupla.`,
+      'danger'
+    );
+    return true;
+  }
+
+  _flushPendingAutoReleases() {
+    if (!Array.isArray(this._pendingAutoReleases) || this._pendingAutoReleases.length === 0) return;
+    if (this.isNdsMode() || !this.bridge?.isReady() || this._isGbaCombatActiveForAutoRelease()) return;
+
+    const queued = this._pendingAutoReleases.splice(0, this._pendingAutoReleases.length);
+    for (const cmd of queued) {
+      this._executeAutoReleaseCommand(cmd);
+    }
+  }
+
   handleMandatoryRelease(cmd) {
     if (cmd.autoRelease) {
-      if (!this.isNdsMode() && this.bridge.isReady()) {
-        const me = this.getMe();
-        const targetPid = cmd.originPlayerId && me?.id === cmd.originPlayerId ? cmd.pid : null;
-        const result = this.monitor.releasePokemon(cmd.routeId, targetPid);
-        if (result.released) {
-          const where = result.location === 'PC' ? 'Box' : 'Equipe';
-          this.showToast(
-            `Release automático (${cmd.routeName}): ${result.pokemon.nickname || result.pokemon.speciesName} foi liberado (${where}).`,
-            'danger'
-          );
-          return;
-        }
-        if (result.reason === 'LAST_PARTY_MON') {
-          this.showToast(
-            `Release automático (${cmd.routeName}): ${result.pokemon.nickname || result.pokemon.speciesName} é o único Pokémon da equipe. Capture ou retire outro para liberá-lo manualmente.`,
-            'danger'
-          );
-          return;
-        }
+      if (!this.isNdsMode() && (this._isGbaCombatActiveForAutoRelease() || !this.bridge.isReady())) {
+        this._queueAutoRelease(cmd);
+        this.showToast(
+          `Release automático agendado (${cmd.routeName}): ${cmd.victimName} será liberado ao fim do combate.`,
+          'danger'
+        );
+        return;
       }
 
-      this.showToast(
-        `Release automático (${cmd.routeName}): ${cmd.victimName} de ${cmd.causedBy} foi nocauteado. Vínculo liberado automaticamente para você e a dupla.`,
-        'danger'
-      );
+      this._executeAutoReleaseCommand(cmd);
       return;
     }
 
@@ -5101,7 +5190,7 @@ class SoulLinkApp {
       rowsHtml = (methods[activeTab] || []).map((e) => this.renderEncounterRow(e)).join('');
     }
 
-    const originText = source === 'ROM' ? 'Extraído da ROM' : source === 'STARTER' ? 'Escolha inicial' : 'Base local';
+    const originText = source === 'ROM' ? '' : source === 'STARTER' ? 'Escolha inicial' : 'Base local';
 
     const tabsHtml =
       availableTabs.length > 1
@@ -5125,7 +5214,7 @@ class SoulLinkApp {
       <div class="rom-encounters-section">
         <div class="encounters-header-row">
           <span class="encounters-title">Espécies da Rota</span>
-          <span class="encounters-origin">${originText}</span>
+          ${originText ? `<span class="encounters-origin">${originText}</span>` : ''}
         </div>
         ${tabsHtml}
         <div class="encounter-list">${rowsHtml}</div>
@@ -5192,13 +5281,36 @@ class SoulLinkApp {
       (!isNds
         ? (this.bridge.isReady() ? this.monitor.readParty()?.[0] : null)
         : (this.ndsBridge.isReady() ? this.gen5Monitor.readParty()?.[0] : null));
-    const resolvedRouteId =
+    let liveRouteId =
       this.currentRouteId !== null && this.currentRouteId !== undefined
         ? this.currentRouteId
+        : (this.localPose?.routeId ?? null);
+    if ((liveRouteId === null || liveRouteId === undefined) && !isNds && this.romLoaded && this.bridge?.isReady()) {
+      const effectivePose = this._readEffectiveLocalPose();
+      if (effectivePose) {
+        if (!this.localPose) this.localPose = effectivePose;
+        if (effectivePose.routeId !== null && effectivePose.routeId !== undefined) {
+          liveRouteId = effectivePose.routeId;
+        }
+      }
+      if (liveRouteId === null || liveRouteId === undefined) {
+        liveRouteId = this.monitor.readCurrentRouteId();
+      }
+      if (liveRouteId !== null && liveRouteId !== undefined) {
+        this.currentRouteId = liveRouteId;
+      }
+    }
+    const resolvedRouteId =
+      liveRouteId !== null && liveRouteId !== undefined
+        ? liveRouteId
         : leadMon?.routeId !== undefined
           ? leadMon.routeId
           : (allRoutes[0]?.id ?? 16);
-    const currentRouteObj = allRoutes.find((r) => r.id === resolvedRouteId) || allRoutes[0];
+    const currentRouteObj =
+      allRoutes.find((r) => r.id === resolvedRouteId) ||
+      (liveRouteId !== null && liveRouteId !== undefined
+        ? { id: resolvedRouteId, name: this.getRouteNameById(resolvedRouteId), category: 'Cidade', encounters: [] }
+        : allRoutes[0]);
 
     const filtered = allRoutes.filter((route) => {
       const record = teamRoutes[route.id];
@@ -5311,6 +5423,10 @@ class SoulLinkApp {
     const isCoop = this.isRoomCoop();
 
     if (this.activeRightTab === 'teams') {
+      if (!this.isNdsMode() && !this.localPose && this.romLoaded && this.bridge?.isReady()) {
+        const freshPose = this._readEffectiveLocalPose();
+        if (freshPose) this.localPose = freshPose;
+      }
       const me = this.getMe();
       const isNds = this.isNdsMode();
 
