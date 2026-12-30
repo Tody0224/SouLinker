@@ -1430,6 +1430,8 @@ export class MgbaBridge {
   }
 
   isReady() {
+    if (typeof this.externalMemoryReader === 'function') return true;
+    if (this.mode === 'WASM' && !this.module) return false;
     return this.romLoaded;
   }
 
@@ -2220,6 +2222,7 @@ export class MgbaBridge {
   }
 
   resolveWasmPointer(gbaAddress) {
+    if (!this.module) return 0;
     const heap = this.getHeapU8();
     if (!heap) return 0;
     const region = (gbaAddress >>> 24) & 0xFF;
@@ -2250,6 +2253,7 @@ export class MgbaBridge {
     if (typeof this.externalMemoryReader === 'function') {
       return this.externalMemoryReader(gbaAddress, length);
     }
+    if (!this.module) return null;
     const heap = this.getHeapU8();
     if (this.mode === 'WASM' && heap) {
       const ptr = this.resolveWasmPointer(gbaAddress);
@@ -2262,6 +2266,7 @@ export class MgbaBridge {
   }
 
   writeBytes(gbaAddress, data) {
+    if (!this.module) return;
     const heap = this.getHeapU8();
     if (this.mode === 'WASM' && heap) {
       const ptr = this.resolveWasmPointer(gbaAddress);

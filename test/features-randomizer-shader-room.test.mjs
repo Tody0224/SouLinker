@@ -291,7 +291,7 @@ test('Nintendo DS NitroFS/NARC binary randomizer patches BW/B2W2 encounter files
   assert.equal(inPlaceRes.applied, true);
 
   const pkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'package.json'), 'utf8'));
-  assert.match(pkg.scripts.start, /--max-old-space-size=320/);
+  assert.match(pkg.scripts.start, /--max-old-space-size=256/);
 });
 
 test('Gen 5 Unova routes catalog randomizer is deterministic and seeded PRNG is repeatable', () => {

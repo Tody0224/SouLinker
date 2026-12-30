@@ -2356,7 +2356,7 @@ class SoulLinkApp {
   }
 
   pollCoopPose() {
-    if (this.isNdsMode() || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
+    if (this.isNdsMode() || this.link4Guest?.active || !this.romLoaded || !this.bridge.isReady() || document.hidden) return;
     const isLinkActive = Boolean(this.bridge.linkCableActive);
     if (!this._coopBattleActiveAsPartner && !isLinkActive) {
       // Aplica Text Speed = FAST e Battle Style = SET já nos primeiros frames do Novo Jogo/Intro
@@ -3430,7 +3430,7 @@ class SoulLinkApp {
       return;
     }
 
-    if (!this.romLoaded || !this.bridge.isReady()) return;
+    if (this.link4Guest?.active || !this.romLoaded || !this.bridge.isReady()) return;
     if (this.isGbaDualStoryCoop() && this._coopBattleActiveAsPartner) return;
     if (
       this.bridge.linkCableActive &&
@@ -4710,7 +4710,11 @@ class SoulLinkApp {
 
     const hostPlayer = this.isStoryCoopRoom() ? this.room.players?.find((p) => p.isHost) : null;
     const partyOwner = hostPlayer || me;
-    const leadMon = partyOwner?.party?.[0] || (!isNds ? this.monitor.readParty()?.[0] : this.gen5Monitor.readParty()?.[0]);
+    const leadMon =
+      partyOwner?.party?.[0] ||
+      (!isNds
+        ? (this.bridge.isReady() ? this.monitor.readParty()?.[0] : null)
+        : (this.ndsBridge.isReady() ? this.gen5Monitor.readParty()?.[0] : null));
     const resolvedRouteId =
       this.currentRouteId !== null && this.currentRouteId !== undefined
         ? this.currentRouteId

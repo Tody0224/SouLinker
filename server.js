@@ -541,7 +541,7 @@ function sweepIdleRooms(now = Date.now(), ttlMs = ROOM_IDLE_TTL_MS) {
   return evicted;
 }
 
-const SPRITE_CACHE_MAX = 400;
+const SPRITE_CACHE_MAX = 150;
 const SPRITE_NEG_TTL_MS = 60 * 1000;
 const SPRITE_MAX_BYTES = 128 * 1024;
 const spriteCache = new Map(); // id -> { buf: Buffer | null, expiresAt: number }
@@ -1030,6 +1030,7 @@ function pickAvailableTeam(room, requestedTeam) {
 
 const wss = new WebSocketServer({
   server,
+  perMessageDeflate: false,
   maxPayload: 256 * 1024 // Limite de 256KB por frame WebSocket contra picos de RAM
 });
 
@@ -2805,7 +2806,7 @@ wss.on('connection', (ws) => {
 async function hydrateRoomsFromDb() {
   if (!dbRepo) return;
   try {
-    const stored = await dbRepo.loadAllRooms(200);
+    const stored = await dbRepo.loadAllRooms(60);
     for (const r of stored) {
       const format = FORMAT_META[r.format] ? r.format : 'coop2_story';
       const formatMeta = FORMAT_META[format];
@@ -2861,12 +2862,19 @@ async function shutdownGracefully() {
 }
 
 if (require.main === module) {
-  hydrateRoomsFromDb().finally(() => {
-    server.listen(PORT, '0.0.0.0', () => {
-      console.log(
-        `[Soulinker] Web Server rodando na porta ${PORT} (GBA WASM: ${checkWasmCoreAvailable()}, NDS WASM: ${checkNdsCoreAvailable()})`
-      );
-    });
+  process.on('unhandledRejection', (err) => {
+    console.error('[Process] Unhandled Rejection:', err?.stack || err);
+  });
+  process.on('uncaughtException', (err) => {
+    console.error('[Process] Uncaught Exception:', err?.stack || err);
+  });
+
+  // Abre a porta HTTP imediatamente para o healthcheck do Render não retornar 502 enquanto o Postgres acorda
+  server.listen(PORT, '0.0.0.0', () => {
+    console.log(
+      `[Soulinker] Web Server rodando na porta ${PORT} (GBA WASM: ${checkWasmCoreAvailable()}, NDS WASM: ${checkNdsCoreAvailable()})`
+    );
+    hydrateRoomsFromDb();
   });
   process.once('SIGTERM', shutdownGracefully);
   process.once('SIGINT', shutdownGracefully);
