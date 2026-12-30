@@ -35,7 +35,7 @@
   <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop hidden" aria-hidden="true"></div>
   <header class="topbar">
     <div class="topbar-left">
-      <button id="toggle-left-btn" class="toolbar-btn hidden" type="button" title="Recolher ou expandir painel de rotas" aria-label="Alternar painel de rotas">
+      <button id="toggle-left-btn" class="toolbar-btn hidden" type="button" data-i18n="routesBtn" data-i18n-title="routesBtnTitle" title="Recolher ou expandir painel de rotas" aria-label="Alternar painel de rotas">
         Rotas
       </button>
 
@@ -61,8 +61,11 @@
         <span class="conn-dot" aria-hidden="true"></span>
         <span class="conn-label"></span>
       </span>
-      <button id="open-lobby-btn" class="btn-primary" type="button">Sala</button>
-      <button id="toggle-right-btn" class="toolbar-btn" type="button" title="Recolher ou expandir painel lateral" aria-label="Alternar painel lateral">
+      <button id="lang-toggle-btn" class="toolbar-btn lang-toggle-btn" type="button" data-i18n-title="langBtnTitle" title="Alternar idioma (Português / English)" aria-label="Alternar idioma">
+        PT-BR
+      </button>
+      <button id="open-lobby-btn" class="btn-primary" type="button" data-i18n="roomBtn">Sala</button>
+      <button id="toggle-right-btn" class="toolbar-btn" type="button" data-i18n="panelBtn" data-i18n-title="panelBtnTitle" title="Recolher ou expandir painel lateral" aria-label="Alternar painel lateral">
         Painel
       </button>
       <button id="mobile-hide-chrome-btn" class="toolbar-btn mobile-only-btn" type="button" aria-label="Recolher barras">
@@ -76,21 +79,21 @@
     <aside class="sidebar sidebar-left" aria-label="Monitor de Rotas">
       <div id="routes-panel-header" class="panel-header hidden">
         <div class="panel-header-top">
-          <h3>Encontros</h3>
+          <h3 data-i18n="encountersTitle">Encontros</h3>
           <div class="panel-header-actions">
             <button id="close-left-drawer-btn" class="icon-btn mobile-drawer-close" type="button" aria-label="Fechar rotas">✕</button>
           </div>
         </div>
-        <span id="route-stats-summary" class="sub-caption">Escolha um jogo para acompanhar suas rotas</span>
+        <span id="route-stats-summary" class="sub-caption" data-i18n="chooseGamePrompt">Escolha um jogo para acompanhar suas rotas</span>
       </div>
 
       <div id="routes-panel-controls" class="route-controls hidden">
         <div class="filter-tabs" role="tablist" aria-label="Filtro de rotas">
-          <button class="filter-btn active" type="button" data-route-filter="CURRENT">Rota Atual</button>
-          <button class="filter-btn" type="button" data-route-filter="ALL">Todas</button>
-          <button class="filter-btn" type="button" data-route-filter="DEAD">Mortas</button>
+          <button class="filter-btn active" type="button" data-route-filter="CURRENT" data-i18n="tabCurrentRoute">Rota Atual</button>
+          <button class="filter-btn" type="button" data-route-filter="ALL" data-i18n="tabAllRoutes">Todas</button>
+          <button class="filter-btn" type="button" data-route-filter="DEAD" data-i18n="tabDeadRoutes">Mortas</button>
         </div>
-        <input id="route-search" class="hidden" type="search" placeholder="Buscar rota..." aria-label="Buscar rota" />
+        <input id="route-search" class="hidden" type="search" data-i18n-placeholder="searchRoutePlaceholder" placeholder="Buscar rota..." aria-label="Buscar rota" />
       </div>
 
       <div id="routes-list" class="scroll-area hidden"></div>
@@ -141,13 +144,13 @@
                 <div id="rom-overlay" class="rom-overlay">
                   <div class="rom-card">
                     <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
-                    <h2 id="gba-rom-overlay-title">Carregar ROM de Pokémon (.gba)</h2>
-                    <p id="gba-rom-overlay-desc">Carregue sua ROM de Pokémon (.gba) para jogar.</p>
+                    <h2 id="gba-rom-overlay-title" data-i18n="loadGbaRomTitle">Carregar ROM de Pokémon (.gba)</h2>
+                    <p id="gba-rom-overlay-desc" data-i18n="loadGbaRomDesc">Carregue sua ROM de Pokémon (.gba) para jogar.</p>
                     <input id="rom-file-input" type="file" accept=".gba" hidden />
                     <input id="sav-file-input" type="file" accept=".sav" hidden />
                     <p id="gba-randomizer-note" class="rom-randomizer-note hidden"></p>
                     <div class="rom-actions">
-                      <button id="select-rom-btn" class="btn-primary" type="button">Selecionar ROM .gba</button>
+                      <button id="select-rom-btn" class="btn-primary" type="button" data-i18n="selectGbaRomBtn">Selecionar ROM .gba</button>
                     </div>
                   </div>
                 </div>
@@ -256,14 +259,14 @@
           <div id="nds-rom-overlay" class="rom-overlay nds-rom-overlay">
             <div class="rom-card">
               <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
-              <h2 id="nds-rom-overlay-title">Carregar ROM de Pokémon (.nds)</h2>
-              <p id="nds-rom-overlay-desc">Escolha seu arquivo .nds (Black, White, Black 2 ou White 2) para jogar com duas telas e toque.</p>
+              <h2 id="nds-rom-overlay-title" data-i18n="loadNdsRomTitle">Carregar ROM de Nintendo DS (.nds)</h2>
+              <p id="nds-rom-overlay-desc" data-i18n="loadNdsRomDesc">Carregue sua ROM de Pokémon Black / White 1 ou 2 (.nds) para jogar.</p>
               <input id="nds-rom-file-input" type="file" accept=".nds" hidden />
               <input id="nds-sav-file-input" type="file" accept=".sav,.dsv" hidden />
               <p id="nds-randomizer-note" class="rom-randomizer-note hidden"></p>
               <div id="nds-loading-status" class="nds-loading-status hidden" aria-live="polite"></div>
               <div class="rom-actions">
-                <button id="select-nds-rom-btn" class="btn-primary" type="button">Selecionar ROM .nds</button>
+                <button id="select-nds-rom-btn" class="btn-primary" type="button" data-i18n="selectNdsRomBtn">Selecionar ROM .nds</button>
               </div>
             </div>
           </div>
@@ -303,7 +306,7 @@
       <!-- Barra de Controles Rápidos do Emulador (retrátil no celular) -->
       <div class="emu-toolbar">
         <div class="emu-toolbar-group">
-          <button id="open-controls-btn" class="btn-xs" type="button" title="Configurar teclas do controle">Controles</button>
+          <button id="open-controls-btn" class="btn-xs" type="button" data-i18n="controlsBtn" data-i18n-title="controlsBtnTitle" title="Configurar teclas do controle">Controles</button>
 
           <button id="toggle-touch-pad-btn" class="btn-xs mobile-only-btn active" type="button" title="Exibir ou ocultar controles na tela">
             Pad: On
@@ -325,17 +328,19 @@
             Layout: Vertical
           </button>
 
-          <button id="nds-pause-btn" class="btn-xs hidden" type="button" title="Pausar ou continuar o jogo">
+          <button id="nds-pause-btn" class="btn-xs hidden" type="button" data-i18n="pauseBtn" title="Pausar ou continuar o jogo">
             Pausar
           </button>
 
           <div class="dropdown-container">
-            <button id="tools-menu-btn" type="button" class="btn-xs dropdown-btn" title="Opções de save">Save ▾</button>
+            <button id="tools-menu-btn" type="button" class="btn-xs dropdown-btn" data-i18n="saveMenuBtn" data-i18n-title="saveMenuTitle" title="Opções de save e ROM">Save ▾</button>
             <div id="tools-dropdown-menu" class="dropdown-menu hidden">
-              <button type="button" id="import-sav-btn" class="dropdown-item">↑ Importar .sav</button>
-              <button type="button" id="export-sav-btn" class="dropdown-item">↓ Exportar .sav</button>
+              <button type="button" id="change-rom-btn" class="dropdown-item" data-i18n="changeRomBtn">⟳ Trocar ROM</button>
               <div class="dropdown-divider" role="separator"></div>
-              <button type="button" id="erase-save-btn" class="dropdown-item dropdown-item-danger">✕ Apagar save da ROM</button>
+              <button type="button" id="import-sav-btn" class="dropdown-item" data-i18n="importSavBtn">↑ Importar .sav</button>
+              <button type="button" id="export-sav-btn" class="dropdown-item" data-i18n="exportSavBtn">↓ Exportar .sav</button>
+              <div class="dropdown-divider" role="separator"></div>
+              <button type="button" id="erase-save-btn" class="dropdown-item dropdown-item-danger" data-i18n="eraseSaveBtn">✕ Apagar save da ROM</button>
             </div>
           </div>
 
@@ -366,11 +371,11 @@
     <!-- Painel Direito: Co-op / Times, Regras e Histórico (retrátil no celular) -->
     <aside class="sidebar sidebar-right" aria-label="Sala e Regras">
       <div class="tab-bar" role="tablist">
-        <button id="right-tab-group-btn" class="tab-btn active" type="button" data-right-tab="teams">Co-op</button>
-        <button class="tab-btn" type="button" data-right-tab="items" title="Itens no chão, escondidos e lojas">Itens</button>
-        <button class="tab-btn" type="button" data-right-tab="stats" title="EVs, IVs e Nature da equipe">EV/IV</button>
-        <button class="tab-btn" type="button" data-right-tab="rules" title="Regras da sala">Regras</button>
-        <button class="tab-btn" type="button" data-right-tab="audit" title="Histórico da sessão">Log</button>
+        <button id="right-tab-group-btn" class="tab-btn active" type="button" data-right-tab="teams" data-i18n="rightTabCoop">Co-op</button>
+        <button class="tab-btn" type="button" data-right-tab="items" data-i18n="rightTabItems" title="Itens no chão, escondidos e lojas">Itens</button>
+        <button class="tab-btn" type="button" data-right-tab="stats" data-i18n="rightTabStats" title="EVs, IVs e Nature da equipe">EV/IV</button>
+        <button class="tab-btn" type="button" data-right-tab="rules" data-i18n="rightTabRules" title="Regras da sala">Regras</button>
+        <button class="tab-btn" type="button" data-right-tab="audit" data-i18n="rightTabLog" title="Histórico da sessão">Log</button>
         <button id="close-right-drawer-btn" class="icon-btn mobile-drawer-close" type="button" aria-label="Fechar painel">✕</button>
       </div>
       <div id="right-panel-content" class="scroll-area"></div>
@@ -385,23 +390,23 @@
           <img src="/assets/soulinker-icon.png" alt="" class="modal-logo" width="38" height="38" aria-hidden="true" />
           <div>
             <span class="modal-eyebrow">Soulinker</span>
-            <h2 id="lobby-modal-title">Criar Nova Sala</h2>
+            <h2 id="lobby-modal-title" data-i18n="lobbyCreateTitle">Criar Nova Sala</h2>
           </div>
         </div>
         <button type="button" id="close-lobby-btn" class="icon-btn" aria-label="Fechar janela">X</button>
       </div>
 
       <div id="lobby-mode-tabs" class="lobby-mode-tabs" role="tablist" aria-label="Gerenciar salas">
-        <button type="button" class="lobby-mode-btn active" data-lobby-mode="create" role="tab" aria-selected="true">
+        <button type="button" class="lobby-mode-btn active" data-lobby-mode="create" role="tab" aria-selected="true" data-i18n="lobbyTabCreate">
           Criar Sala
         </button>
-        <button type="button" class="lobby-mode-btn" data-lobby-mode="join" role="tab" aria-selected="false">
+        <button type="button" class="lobby-mode-btn" data-lobby-mode="join" role="tab" aria-selected="false" data-i18n="lobbyTabJoin">
           Entrar
         </button>
         <button type="button" class="lobby-mode-btn" data-lobby-mode="my-rooms" role="tab" aria-selected="false">
-          Minhas Salas <span id="my-rooms-count-badge" class="lobby-count-badge hidden">0</span>
+          <span data-i18n="lobbyTabMyRooms">Minhas Salas</span> <span id="my-rooms-count-badge" class="lobby-count-badge hidden">0</span>
         </button>
-        <button type="button" class="lobby-mode-btn" data-lobby-mode="edit" role="tab" aria-selected="false" disabled title="Entre ou crie uma sala primeiro">
+        <button type="button" class="lobby-mode-btn" data-lobby-mode="edit" role="tab" aria-selected="false" disabled data-i18n="lobbyTabEdit" title="Entre ou crie uma sala primeiro">
           Editar Sala
         </button>
       </div>
@@ -562,10 +567,10 @@
           </div>
         </details>
 
-        <p class="lobby-inline-note">Um código será gerado ao criar a sala.</p>
+        <p class="lobby-inline-note" data-i18n="createHintCode">Um código será gerado ao criar a sala.</p>
 
         <div class="modal-footer">
-          <button type="submit" class="btn-primary full-width">Criar Sala e Iniciar</button>
+          <button type="submit" class="btn-primary full-width" data-i18n="createSubmitBtn">Criar Sala e Iniciar</button>
         </div>
       </form>
 
@@ -573,22 +578,22 @@
       <form id="join-room-form" class="lobby-view hidden" data-lobby-view="join">
         <div class="form-grid join-form-grid">
           <label class="full-span">
-            Seu Nome
+            <span data-i18n="fieldYourName">Seu Nome</span>
             <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
           </label>
           <label class="full-span">
-            Código da Sala
+            <span data-i18n="fieldRoomCode">Código da Sala</span>
             <input id="input-room-id" class="code-entry-input" type="text" value="" placeholder="Ex.: EMR-5VV2-LHFC" maxlength="32" autocomplete="off" required />
             <span id="room-code-hint" class="field-hint">O jogo e as regras vêm da sala.</span>
           </label>
           <label class="full-span">
-            Senha da Sala (se houver)
-            <input id="input-room-password" type="password" placeholder="Deixe em branco para sala aberta" maxlength="32" autocomplete="current-password" />
+            <span data-i18n="fieldRoomPasswordIfAny">Senha da Sala (se tiver)</span>
+            <input id="input-room-password" type="password" data-i18n-placeholder="fieldRoomPasswordPlaceholder" placeholder="Deixe em branco para sala aberta" maxlength="32" autocomplete="current-password" />
           </label>
         </div>
 
         <div class="modal-footer">
-          <button type="submit" class="btn-primary full-width">Entrar na Sala</button>
+          <button type="submit" class="btn-primary full-width" data-i18n="joinSubmitBtn">Entrar na Sala</button>
         </div>
       </form>
 
