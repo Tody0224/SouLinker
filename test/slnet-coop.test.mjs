@@ -202,3 +202,72 @@ test('mgba-net.wasm single-core runtime boots compiled FireRed Co-op ROM and exp
   }
   mod._sln_destroy();
 });
+
+test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBlock1 flags reader', async () => {
+  const {
+    FIRERED_MAP_META,
+    FIRERED_SECTION_ITEMS,
+    formatRelativeItemPosition,
+    getFireRedLocationItems
+  } = await import('../public/js/data/firered-map-items.js');
+  const { GEN3_OFFSETS, Gen3MemoryMonitor } = await import('../public/js/emulator/gen3-memory.js');
+
+  assert.ok(Object.keys(FIRERED_MAP_META).length >= 400, 'Deve mapear todos os mapas do FireRed');
+  assert.ok(Object.keys(FIRERED_SECTION_ITEMS).length >= 60, 'Deve agrupar cidades/rotas/cavernas');
+
+  // Viridian City (group 3, num 1): ground Potion (flag 461), Gym hidden Macho Brace (flag 1189), Viridian Mart
+  const viridian = getFireRedLocationItems(3, 1);
+  assert.equal(viridian.sectionName, 'Viridian City');
+  assert.ok(viridian.ground.some((i) => i.item === 'Potion' && i.flag === 461));
+  assert.ok(viridian.hidden.some((i) => i.item === 'Macho Brace' && i.flag === 1189 && i.underfoot === true));
+  assert.ok(viridian.shops.some((s) => s.label === 'Viridian City Mart' && s.items.some((x) => x.item === 'Poké Ball' && x.price === 200)));
+
+  // Celadon City (group 3, num 6): Dept Store shops
+  const celadon = getFireRedLocationItems(3, 6);
+  assert.ok(celadon.shops.length >= 5, 'Celadon deve listar todos os balcões da Dept. Store');
+
+  // Compass relative direction helper
+  assert.deepEqual(formatRelativeItemPosition(10, 10, 10, 10).label, 'No seu tile!');
+  assert.equal(formatRelativeItemPosition(10, 10, 10, 9).arrow, '↑');
+  assert.equal(formatRelativeItemPosition(10, 10, 15, 6).arrow, '↗');
+  assert.equal(formatRelativeItemPosition(10, 10, 15, 6).dist, 9);
+
+  // Live SaveBlock1.flags bit checking on firered_slnet RAM profile
+  const ewram = new Uint8Array(256 * 1024);
+  const iwram = new Uint8Array(32 * 1024);
+  const sb1Off = 0x10000;
+  const sb1Addr = 0x02000000 + sb1Off;
+  const sb1PtrOff = GEN3_OFFSETS.firered_slnet.saveBlock1Ptr - 0x03000000;
+  new DataView(iwram.buffer).setUint32(sb1PtrOff, sb1Addr, true);
+
+  const mockBridge = {
+    isReady: () => true,
+    readBytes(addr, len) {
+      if ((addr >>> 24) === 0x02) return ewram.subarray(addr & 0x3ffff, (addr & 0x3ffff) + len);
+      if ((addr >>> 24) === 0x03) return iwram.subarray(addr & 0x7fff, (addr & 0x7fff) + len);
+      return null;
+    }
+  };
+  const mon = new Gen3MemoryMonitor(mockBridge, 'firered_slnet');
+  assert.equal(mon.isFlagSet(461), false);
+  assert.equal(mon.isFlagSet(1189), false);
+
+  // Set Viridian Potion (461) and Hidden Macho Brace (1189) flags in SaveBlock1.flags (+0x0EE0)
+  const flagsBase = sb1Off + GEN3_OFFSETS.firered_slnet.flagsOffset;
+  ewram[flagsBase + (461 >> 3)] |= 1 << (461 & 7);
+  ewram[flagsBase + (1189 >> 3)] |= 1 << (1189 & 7);
+
+  const fb = mon.readSaveFlagsBlock();
+  assert.ok(fb && fb.length === 288);
+  assert.equal(mon.isFlagSet(461, fb), true);
+  assert.equal(mon.isFlagSet(1189, fb), true);
+  assert.equal(mon.isFlagSet(462, fb), false);
+
+  // UI contract
+  const html = fs.readFileSync(path.resolve('public/index.html'), 'utf8');
+  const appJs = fs.readFileSync(path.resolve('public/js/app.js'), 'utf8');
+  assert.ok(html.includes('data-right-tab="items"'));
+  assert.ok(appJs.includes('firered-items-panel'));
+  assert.ok(appJs.includes('items-radar'));
+});
+

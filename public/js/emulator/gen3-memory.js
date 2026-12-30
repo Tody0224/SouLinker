@@ -55,6 +55,26 @@ export const GEN3_OFFSETS = {
     trainerFlagsOffset: 0x0F80,   // SaveBlock1.flags + (0x500 >> 3): 768 treinadores (96 bytes)
     trainerFlagsLength: 96,
     badgeFlagStart: 0x820         // FLAG_BADGE01_GET..08
+  },
+  firered_slnet: {
+    partyCount: 0x020395F9,
+    partyBase: 0x02039854,        // 6 slots x 100 bytes (pokefirered_modern.map)
+    battleTypeFlags: 0x0201F374,
+    battleOutcome: 0x020206B8,
+    mainInBattle: 0x03004A45,     // gMain (0x0300460C) + 0x439
+    objectEventsBase: 0x02025AB8, // gObjectEvents[0]
+    saveBlock1Ptr: 0x03006F94,
+    saveBlock2Ptr: 0x03006F98,
+    pokemonStoragePtr: 0x03006F9C,
+    optionsTextSpeedOffset: 0x14,
+    optionsTextSpeedMask: 0x07,
+    optionsTextSpeedFast: 0x02,
+    optionsBattleOffset: 0x15,
+    optionsBattleSetMask: 0x02,
+    flagsOffset: 0x0EE0,          // SaveBlock1.flags (288 bytes = 2304 flags)
+    trainerFlagsOffset: 0x0F80,
+    trainerFlagsLength: 96,
+    badgeFlagStart: 0x820
   }
 };
 
@@ -667,7 +687,8 @@ export class Gen3MemoryMonitor {
     }
 
     const inBattle = this.isQuetzal ? false : this.isInActiveBattle();
-    const routeId = mapCoordsToRouteId(this.gameVersion, mapGroup, mapNum);
+    const routeGameVersion = this.gameVersion === 'firered_slnet' ? 'firered' : this.gameVersion;
+    const routeId = mapCoordsToRouteId(routeGameVersion, mapGroup, mapNum);
 
     return {
       mapGroup,
@@ -680,6 +701,32 @@ export class Gen3MemoryMonitor {
       gender,
       inBattle
     };
+  }
+
+  /**
+   * Lê o bloco completo de flags da SaveBlock1 (288 bytes = 2304 bits: itens no chão, escondidos, treinadores, insígnias).
+   */
+  readSaveFlagsBlock() {
+    if (!this.bridge.isReady() || this.isQuetzal) return null;
+    const sb1Addr = this.readU32(this.offsets.saveBlock1Ptr);
+    if (sb1Addr < 0x02000000 || sb1Addr > 0x0203F800) return null;
+    const raw = this.bridge.readBytes(sb1Addr + this.offsets.flagsOffset, 288);
+    if (!raw || raw.length < 288) return null;
+    return raw;
+  }
+
+  /**
+   * Verifica se uma flag específica da SaveBlock1 (ex.: item do chão ou item escondido) já foi marcada.
+   */
+  isFlagSet(flagId, cachedFlagsBlock = null) {
+    const id = Number(flagId);
+    if (!Number.isInteger(id) || id < 0 || id >= 2304) return false;
+    const flags = cachedFlagsBlock || this.readSaveFlagsBlock();
+    if (!flags) return false;
+    const byteIdx = id >> 3;
+    const bitMask = 1 << (id & 7);
+    if (byteIdx >= flags.length) return false;
+    return (flags[byteIdx] & bitMask) !== 0;
   }
 
   /**

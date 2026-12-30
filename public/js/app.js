@@ -1,5 +1,10 @@
 import { getRoutesForGame, getSpeciesName } from './data/routes-gen3.js';
 import {
+  FIRERED_SECTION_ITEMS,
+  formatRelativeItemPosition,
+  getFireRedLocationItems
+} from './data/firered-map-items.js';
+import {
   buildGen5SpriteSvg,
   getGen5Routes,
   getGen5SpeciesName,
@@ -126,6 +131,9 @@ class SoulLinkApp {
     this.expandAllRoutes = false;
     this.currentRouteId = null;
     this.activeRightTab = 'teams';
+    this.itemsFilter = 'all';
+    this.itemsManualSection = '';
+    this.itemsSelectedKey = '';
     this.lastPartySignature = '';
     this.lastPoseSignature = '';
     this.lastPoseSentAt = 0;
@@ -464,6 +472,8 @@ class SoulLinkApp {
       },
       onStatusChange: ({ detected }) => {
         if (detected) {
+          this.monitor.setGameVersion('firered_slnet');
+          this.bridge.preferredGameVersion = 'firered_slnet';
           this.syncCoopOverlayVisibility();
           this.renderRightPanel();
           this.showToast('FireRed Co-op (SLNET) detectado! Sincronia nativa PokeMMO ativa.', 'info');
@@ -2375,6 +2385,8 @@ class SoulLinkApp {
         missingParts.length ? 'warning' : 'info'
       );
     } else if (info.fireRedCoopPatched) {
+      this.monitor.setGameVersion('firered_slnet');
+      this.bridge.preferredGameVersion = 'firered_slnet';
       if (sourceCaption) {
         sourceCaption.textContent = 'FireRed Co-op · SLNET';
         sourceCaption.classList.remove('hidden');
@@ -2454,8 +2466,9 @@ class SoulLinkApp {
     // No Cabo Link (2 cores no mesmo heap), reduz leitura de pose para 4Hz para evitar micro-travadinhas
     if (isLinkActive && now - (this.lastLinkPosePollAt || 0) < 250) return;
     if (isLinkActive) this.lastLinkPosePollAt = now;
-    // Quando jogando sozinho na sala, reduz leitura de posição para 2Hz (economia total de CPU)
-    if (!hasOtherPlayers && now - this.lastSoloPosePollAt < 500) return;
+    const itemsTabActive = this.activeRightTab === 'items';
+    // Quando jogando sozinho na sala, reduz leitura de posição para 2Hz (ou ~6Hz se aba Itens estiver aberta)
+    if (!hasOtherPlayers && now - this.lastSoloPosePollAt < (itemsTabActive ? 150 : 500)) return;
     this.lastSoloPosePollAt = now;
 
     const pose = this.monitor.readPlayerPose();
@@ -2464,6 +2477,8 @@ class SoulLinkApp {
     const prevRouteId = this.currentRouteId;
     const prevMapGroup = this.localPose?.mapGroup;
     const prevMapNum = this.localPose?.mapNum;
+    const prevX = this.localPose?.x;
+    const prevY = this.localPose?.y;
     const prevInBattle = this.localPose?.inBattle;
 
     this.localPose = pose;
@@ -2482,6 +2497,11 @@ class SoulLinkApp {
         prevMapGroup !== pose.mapGroup ||
         prevMapNum !== pose.mapNum ||
         prevInBattle !== pose.inBattle)
+    ) {
+      this.renderRightPanel();
+    } else if (
+      itemsTabActive &&
+      (prevMapGroup !== pose.mapGroup || prevMapNum !== pose.mapNum || prevX !== pose.x || prevY !== pose.y)
     ) {
       this.renderRightPanel();
     }
@@ -3595,6 +3615,19 @@ class SoulLinkApp {
           ? state.party.filter((m) => !this.monitor.injectedPartnerPids.has(m.pid))
           : state.party;
         this.syncPartyIfChanged(ownParty);
+        if (this.activeRightTab === 'items') {
+          const fb = this.monitor.readSaveFlagsBlock();
+          if (fb) {
+            let h = 2166136261 >>> 0;
+            for (let i = 0; i < fb.length; i += 1) {
+              h = Math.imul(h ^ fb[i], 16777619) >>> 0;
+            }
+            if (h !== this._lastItemsFlagsHash) {
+              this._lastItemsFlagsHash = h;
+              this.renderRightPanel();
+            }
+          }
+        }
       }
     }
   }
@@ -3609,8 +3642,10 @@ class SoulLinkApp {
     this.applyConsoleMode(roomConsole);
 
     if (roomConsole === 'gba') {
-      this.bridge.preferredGameVersion = room.gameVersion;
-      const targetVersion = this.romCatalog?.header?.gameVersion || this.bridge.detectedLayout?.version || room.gameVersion;
+      const targetVersion = this.slNetBridge?.detected
+        ? 'firered_slnet'
+        : (this.romCatalog?.header?.gameVersion || this.bridge.detectedLayout?.version || room.gameVersion);
+      this.bridge.preferredGameVersion = targetVersion;
       this.monitor.setGameVersion(targetVersion);
       this.coopOverlay.setGameVersion(targetVersion);
     }
@@ -5275,6 +5310,268 @@ class SoulLinkApp {
           });
         });
       }
+    } else if (this.activeRightTab === 'items') {
+      const flagsBlock = !this.isNdsMode() && this.romLoaded ? this.monitor.readSaveFlagsBlock() : null;
+      const pose = !this.isNdsMode() ? this.localPose : null;
+      const liveLoc = pose ? getFireRedLocationItems(pose.mapGroup, pose.mapNum) : null;
+
+      let activeLoc = liveLoc;
+      if (this.itemsManualSection && FIRERED_SECTION_ITEMS[this.itemsManualSection]) {
+        const s = FIRERED_SECTION_ITEMS[this.itemsManualSection];
+        activeLoc = {
+          mapKey: liveLoc?.section === this.itemsManualSection ? liveLoc.mapKey : '',
+          mapName: liveLoc?.section === this.itemsManualSection ? liveLoc.mapName : s.name,
+          section: this.itemsManualSection,
+          sectionName: s.name,
+          ground: s.ground || [],
+          hidden: s.hidden || [],
+          shops: s.shops || []
+        };
+      } else if (!activeLoc) {
+        const fallback = FIRERED_SECTION_ITEMS.MAPSEC_VIRIDIAN_CITY;
+        activeLoc = {
+          mapKey: '',
+          mapName: fallback?.name || 'Kanto',
+          section: 'MAPSEC_VIRIDIAN_CITY',
+          sectionName: fallback?.name || 'Viridian City',
+          ground: fallback?.ground || [],
+          hidden: fallback?.hidden || [],
+          shops: fallback?.shops || []
+        };
+      }
+
+      const enrichItem = (it, kind, idx) => {
+        const collected = flagsBlock && it.flag !== null && it.flag !== undefined
+          ? this.monitor.isFlagSet(it.flag, flagsBlock)
+          : false;
+        const onSameMap = Boolean(pose && liveLoc && it.mapKey === liveLoc.mapKey);
+        const rel = onSameMap ? formatRelativeItemPosition(pose.x, pose.y, it.x, it.y) : null;
+        return {
+          ...it,
+          kind,
+          uid: `${kind}:${it.mapKey}:${it.x}:${it.y}:${idx}`,
+          collected,
+          onSameMap,
+          rel
+        };
+      };
+
+      const groundList = activeLoc.ground.map((it, idx) => enrichItem(it, 'ground', idx));
+      const hiddenList = activeLoc.hidden.map((it, idx) => enrichItem(it, 'hidden', idx));
+      const shopsList = activeLoc.shops || [];
+
+      const sortCollectibles = (a, b) => {
+        if (a.collected !== b.collected) return a.collected ? 1 : -1;
+        if (a.onSameMap !== b.onSameMap) return a.onSameMap ? -1 : 1;
+        const da = a.rel ? a.rel.dist : 9999;
+        const db = b.rel ? b.rel.dist : 9999;
+        return da - db;
+      };
+      groundList.sort(sortCollectibles);
+      hiddenList.sort(sortCollectibles);
+
+      const totalCollectibles = groundList.length + hiddenList.length;
+      const collectedCount =
+        groundList.filter((i) => i.collected).length + hiddenList.filter((i) => i.collected).length;
+
+      const allSectionsSorted = Object.entries(FIRERED_SECTION_ITEMS)
+        .map(([secKey, s]) => ({ secKey, name: s.name }))
+        .sort((a, b) => a.name.localeCompare(b.name));
+
+      const sameMapItems = [...groundList, ...hiddenList].filter((i) => i.onSameMap);
+      let radarHtml = '';
+      if (pose && !this.itemsManualSection && sameMapItems.length > 0) {
+        const W = 220;
+        const H = 126;
+        const cx = W / 2;
+        const cy = H / 2;
+        const maxRange = Math.max(
+          10,
+          ...sameMapItems.map((i) => Math.max(Math.abs(i.rel.dx), Math.abs(i.rel.dy)))
+        );
+        const scaleX = (W / 2 - 14) / maxRange;
+        const scaleY = (H / 2 - 12) / maxRange;
+        const dotsSvg = sameMapItems
+          .map((it) => {
+            const px = Math.round(cx + it.rel.dx * scaleX);
+            const py = Math.round(cy + it.rel.dy * scaleY);
+            const isSel = this.itemsSelectedKey === it.uid;
+            const color = it.collected
+              ? '#475569'
+              : it.kind === 'ground'
+                ? '#f87171'
+                : '#fbbf24';
+            return `
+              ${isSel ? `<circle cx="${px}" cy="${py}" r="8" fill="none" stroke="#38bdf8" stroke-width="1.5" />` : ''}
+              <circle cx="${px}" cy="${py}" r="${isSel ? 4.5 : 3.5}" fill="${color}" stroke="#06120e" stroke-width="1">
+                <title>${escapeHtml(it.item)} (${it.x}, ${it.y})</title>
+              </circle>
+            `;
+          })
+          .join('');
+
+        radarHtml = `
+          <div class="items-radar-card" data-testid="items-radar">
+            <div class="items-radar-head">
+              <span>Radar do Mapa Atual</span>
+              <span>Você (${pose.x}, ${pose.y})</span>
+            </div>
+            <svg class="items-radar-svg" viewBox="0 0 ${W} ${H}" aria-label="Radar de itens no mapa">
+              <line x1="${cx}" y1="0" x2="${cx}" y2="${H}" stroke="rgba(52,211,153,0.18)" stroke-dasharray="3 3" />
+              <line x1="0" y1="${cy}" x2="${W}" y2="${cy}" stroke="rgba(52,211,153,0.18)" stroke-dasharray="3 3" />
+              <circle cx="${cx}" cy="${cy}" r="28" fill="none" stroke="rgba(52,211,153,0.14)" />
+              <circle cx="${cx}" cy="${cy}" r="54" fill="none" stroke="rgba(52,211,153,0.10)" />
+              ${dotsSvg}
+              <polygon points="${cx},${cy - 5} ${cx + 4},${cy + 4} ${cx - 4},${cy + 4}" fill="#34d399" stroke="#052e16" stroke-width="1" />
+            </svg>
+            <div class="items-radar-legend">
+              <span><i class="items-radar-dot" style="background:#34d399"></i>Você</span>
+              <span><i class="items-radar-dot" style="background:#f87171"></i>Chão</span>
+              <span><i class="items-radar-dot" style="background:#fbbf24"></i>Escondido</span>
+              <span><i class="items-radar-dot" style="background:#475569"></i>Coletado</span>
+            </div>
+          </div>
+        `;
+      }
+
+      const renderCollectibleCard = (it) => {
+        const qtyStr = it.qty > 1 ? ` ×${it.qty}` : '';
+        const pillClass = it.collected ? 'collected' : it.kind === 'ground' ? 'ground' : 'hidden-item';
+        const pillText = it.collected
+          ? 'Coletado ✓'
+          : it.kind === 'ground'
+            ? 'Chão'
+            : it.underfoot
+              ? 'Sob os pés'
+              : 'Escondido';
+        const locLabel = it.onSameMap
+          ? `X:${it.x} Y:${it.y}`
+          : `${it.mapName} · X:${it.x} Y:${it.y}`;
+        const compassHtml =
+          it.rel && !it.collected
+            ? `<span class="item-compass-pill">${escapeHtml(it.rel.arrow)} ${escapeHtml(it.rel.label)}</span>`
+            : '';
+
+        return `
+          <div class="item-row-card ${it.collected ? 'is-collected' : ''} ${this.itemsSelectedKey === it.uid ? 'is-selected' : ''}" data-item-uid="${escapeHtml(it.uid)}">
+            <div class="item-row-top">
+              <span class="item-row-name">${escapeHtml(it.item)}${qtyStr}</span>
+              <span class="item-kind-pill ${pillClass}">${pillText}</span>
+            </div>
+            <div class="item-row-meta">
+              <span>${escapeHtml(locLabel)}</span>
+              ${compassHtml}
+            </div>
+          </div>
+        `;
+      };
+
+      const filter = this.itemsFilter || 'all';
+      const showGround = filter === 'all' || filter === 'ground';
+      const showHidden = filter === 'all' || filter === 'hidden';
+      const showShops = filter === 'all' || filter === 'shops';
+
+      const groundHtml =
+        showGround && groundList.length > 0
+          ? `<div class="items-group-title"><span>Chão (Poké Balls)</span><span>${groundList.filter((i) => i.collected).length}/${groundList.length}</span></div>${groundList.map(renderCollectibleCard).join('')}`
+          : '';
+
+      const hiddenHtml =
+        showHidden && hiddenList.length > 0
+          ? `<div class="items-group-title"><span>Itens Escondidos</span><span>${hiddenList.filter((i) => i.collected).length}/${hiddenList.length}</span></div>${hiddenList.map(renderCollectibleCard).join('')}`
+          : '';
+
+      const shopsHtml =
+        showShops && shopsList.length > 0
+          ? `
+            <div class="items-group-title"><span>Lojas (Poké Marts)</span><span>${shopsList.length}</span></div>
+            ${shopsList
+              .map(
+                (shop) => `
+                  <div class="shop-card">
+                    <div class="shop-card-title">${escapeHtml(shop.label)}</div>
+                    ${shop.items
+                      .map(
+                        (si) => `
+                          <div class="shop-item-row">
+                            <span>${escapeHtml(si.item)}</span>
+                            <span class="shop-item-price">${si.price > 0 ? `₽ ${si.price.toLocaleString('pt-BR')}` : 'Grátis'}</span>
+                          </div>
+                        `
+                      )
+                      .join('')}
+                  </div>
+                `
+              )
+              .join('')}
+          `
+          : '';
+
+      const emptyMsg =
+        !groundHtml && !hiddenHtml && !shopsHtml
+          ? '<p class="muted" style="text-align:center; padding:12px 4px;">Nenhum item nesta categoria para esta área.</p>'
+          : '';
+
+      container.innerHTML = `
+        <div class="items-panel" data-testid="firered-items-panel">
+          <div class="items-header-card">
+            <div class="items-header-top">
+              <span class="items-city-title">${escapeHtml(activeLoc.sectionName)}</span>
+              <span class="items-coord-badge">${pose ? `X:${pose.x} Y:${pose.y}` : 'FireRed'}</span>
+            </div>
+            <div class="items-submap-row">
+              <span>${escapeHtml(activeLoc.mapName)}</span>
+              <span>${totalCollectibles > 0 ? `${collectedCount}/${totalCollectibles} pegos` : `${shopsList.length} loja(s)`}</span>
+            </div>
+            <select id="items-section-select" class="items-section-select" aria-label="Escolher cidade ou rota de Kanto">
+              <option value="" ${!this.itemsManualSection ? 'selected' : ''}>${
+                liveLoc ? `Mapa Atual (Auto · ${escapeHtml(liveLoc.sectionName)})` : 'Mapa Atual (Auto · carregue a ROM)'
+              }</option>
+              ${allSectionsSorted
+                .map(
+                  (s) =>
+                    `<option value="${escapeHtml(s.secKey)}" ${this.itemsManualSection === s.secKey ? 'selected' : ''}>${escapeHtml(s.name)}</option>`
+                )
+                .join('')}
+            </select>
+          </div>
+
+          ${radarHtml}
+
+          <div class="items-filter-bar" role="tablist" aria-label="Filtrar itens">
+            <button type="button" class="items-filter-btn ${filter === 'all' ? 'active' : ''}" data-items-filter="all">Todos</button>
+            <button type="button" class="items-filter-btn ${filter === 'ground' ? 'active' : ''}" data-items-filter="ground">Chão (${groundList.length})</button>
+            <button type="button" class="items-filter-btn ${filter === 'hidden' ? 'active' : ''}" data-items-filter="hidden">Ocultos (${hiddenList.length})</button>
+            <button type="button" class="items-filter-btn ${filter === 'shops' ? 'active' : ''}" data-items-filter="shops">Lojas (${shopsList.length})</button>
+          </div>
+
+          ${groundHtml}
+          ${hiddenHtml}
+          ${shopsHtml}
+          ${emptyMsg}
+        </div>
+      `;
+
+      container.querySelector('#items-section-select')?.addEventListener('change', (ev) => {
+        this.itemsManualSection = ev.target.value || '';
+        this.itemsSelectedKey = '';
+        this.renderRightPanel();
+      });
+
+      container.querySelectorAll('[data-items-filter]').forEach((btn) => {
+        btn.addEventListener('click', () => {
+          this.itemsFilter = btn.dataset.itemsFilter || 'all';
+          this.renderRightPanel();
+        });
+      });
+
+      container.querySelectorAll('[data-item-uid]').forEach((row) => {
+        row.addEventListener('click', () => {
+          const uid = row.dataset.itemUid || '';
+          this.itemsSelectedKey = this.itemsSelectedKey === uid ? '' : uid;
+          this.renderRightPanel();
+        });
+      });
     } else if (this.activeRightTab === 'rules') {
       const me = this.getMe();
       const isHost = Boolean(me?.isHost);

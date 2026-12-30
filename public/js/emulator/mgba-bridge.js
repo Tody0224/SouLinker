@@ -175,7 +175,8 @@ export function isValidQuetzalPokemonAt(heap, slotAddr) {
 
 export const GEN3_EWRAM_LAYOUTS = [
   { version: 'emerald', countOff: 0x0244E9, partyOff: 0x0244EC, sb1PtrOff: 0x005D8C, sb2PtrOff: 0x005D90, storagePtrOff: 0x005D94 },
-  { version: 'firered', countOff: 0x024029, partyOff: 0x024284, sb1PtrOff: 0x005008, sb2PtrOff: 0x00500C, storagePtrOff: 0x005010 }
+  { version: 'firered', countOff: 0x024029, partyOff: 0x024284, sb1PtrOff: 0x005008, sb2PtrOff: 0x00500C, storagePtrOff: 0x005010 },
+  { version: 'firered_slnet', countOff: 0x0395F9, partyOff: 0x039854, sb1PtrOff: 0x006F94, sb2PtrOff: 0x006F98, storagePtrOff: 0x006F9C }
 ];
 
 const QUETZAL_DEFAULT_COUNT_OFF = 0x0235B5;
