@@ -21,7 +21,14 @@ import {
 } from '../public/js/emulator/display-shader.js';
 import { getGen5Routes } from '../public/js/data/routes-gen5.js';
 import { HOENN_ROUTES, KANTO_ROUTES, internalToNationalSpeciesId } from '../public/js/data/routes-gen3.js';
-import { Gen3RomCatalog, nationalToInternalSpeciesId } from '../public/js/emulator/gen3-rom-parser.js';
+import {
+  Gen3RomCatalog,
+  findTrainersOffset,
+  findWildMonHeadersOffset,
+  isFireRedSlNetRom,
+  nationalToInternalSpeciesId,
+  parseGbaRomHeader
+} from '../public/js/emulator/gen3-rom-parser.js';
 import {
   GEN3_OFFSETS,
   Gen3MemoryMonitor,
@@ -1346,4 +1353,237 @@ test('Live Randomizer editor in Rules tab and save-erase methods exist for both 
   assert.ok(mgbaSrc.includes('async eraseSaveData('));
   assert.ok(ndsSrc.includes('async eraseSaveData('));
 });
+
+function buildSyntheticFireRedSlNetRom() {
+  const rom = new Uint8Array(0x01000000); // 16 MB
+  rom.fill(0xff, 0x00d00000); // Tail livre idêntico ao BPS real (3 MB de 0xFF)
+  writeAscii(rom, 0xa0, 'POKEMON FIRE');
+  writeAscii(rom, 0xac, 'BPRE');
+  rom[0xbc] = 0;
+
+  // Assinatura SLNET001 no mesmo offset do patch firered-coop-slnet.bps
+  writeAscii(rom, 0x00140890, 'SLNET001');
+
+  // GFRomHeader com ponteiros reais do build moderno
+  writeAscii(rom, 0x108, 'pokemon firered version');
+  writeU32(rom, 0x128, 0x08218064); // frontPic
+  writeU32(rom, 0x12c, 0x08219504); // backPic
+  writeU32(rom, 0x130, 0x0821a2c4); // palette
+  writeU32(rom, 0x138, 0x084bdfe8); // iconTable
+  writeU32(rom, 0x13c, 0x084be6c8); // iconPalIndex
+  writeU32(rom, 0x140, 0x084be880); // iconPalettes
+  writeU32(rom, 0x144, 0x08228e98); // speciesNames
+
+  // gSpeciesNames mínimo em 0x00228e98 (stride 11 bytes)
+  const encodeName = (off, name) => {
+    for (let i = 0; i < name.length; i++) {
+      const ch = name.charCodeAt(i);
+      rom[off + i] = ch >= 65 && ch <= 90 ? 0xbb + (ch - 65) : 0x00;
+    }
+    rom[off + name.length] = 0xff;
+  };
+  const speciesBase = 0x00228e98;
+  encodeName(speciesBase + 1 * 11, 'BULBASAUR');
+  encodeName(speciesBase + 2 * 11, 'IVYSAUR');
+  encodeName(speciesBase + 3 * 11, 'VENUSAUR');
+  encodeName(speciesBase + 4 * 11, 'CHARMANDER');
+  encodeName(speciesBase + 7 * 11, 'SQUIRTLE');
+  encodeName(speciesBase + 16 * 11, 'PIDGEY');
+  encodeName(speciesBase + 19 * 11, 'RATTATA');
+  encodeName(speciesBase + 25 * 11, 'PIKACHU');
+  encodeName(speciesBase + 100 * 11, 'VOLTORB');
+  encodeName(speciesBase + 129 * 11, 'MAGIKARP');
+  encodeName(speciesBase + 133 * 11, 'EEVEE');
+
+  // gWildMonHeaders em 0x005b8218 + ponteiro de código em 0x00166318
+  const wildOff = 0x005b8218;
+  writeU32(rom, 0x00166318, 0x08000000 + wildOff);
+  const info0 = 0x005b5930;
+  const land0 = 0x005b5950;
+  const info1 = 0x005b59a0;
+  const land1 = 0x005b59c0;
+
+  // Rota 1 (mapGroup 3, mapNum 19)
+  rom[wildOff] = 3;
+  rom[wildOff + 1] = 19;
+  writeU32(rom, wildOff + 4, 0x08000000 + info0);
+  writeU32(rom, info0, 20);
+  writeU32(rom, info0 + 4, 0x08000000 + land0);
+  for (let i = 0; i < 12; i++) {
+    rom[land0 + i * 4] = 2;
+    rom[land0 + i * 4 + 1] = 4;
+    writeU16(rom, land0 + i * 4 + 2, i % 2 === 0 ? 16 : 19);
+  }
+  // Rota 2 (mapGroup 3, mapNum 20)
+  rom[wildOff + 20] = 3;
+  rom[wildOff + 21] = 20;
+  writeU32(rom, wildOff + 24, 0x08000000 + info1);
+  writeU32(rom, info1, 20);
+  writeU32(rom, info1 + 4, 0x08000000 + land1);
+  for (let i = 0; i < 12; i++) {
+    rom[land1 + i * 4] = 3;
+    rom[land1 + i * 4 + 1] = 5;
+    writeU16(rom, land1 + i * 4 + 2, 16);
+  }
+  rom[wildOff + 40] = 0xff;
+  rom[wildOff + 41] = 0xff;
+
+  // gTrainers em 0x00221a80 (entry 0 vazio + 16 treinadores válidos incluindo partySize=1, compartilhado, e custom moves)
+  const trOff = 0x00221a80;
+  const partyBase = 0x0021d158;
+  // Entry 0: TRAINER_NONE (zerado)
+  for (let i = 1; i <= 16; i++) {
+    const e = trOff + i * 40;
+    const isCustom = i === 3;
+    const partyFlags = isCustom ? 1 : 0;
+    const stride = isCustom ? 16 : 8;
+    // Treinadores 1 e 2 compartilham o mesmo partyPtr para testar deduplicação
+    const pOff = i === 2 ? partyBase + 1 * 16 : partyBase + i * 16;
+    const size = i === 4 ? 2 : 1;
+
+    rom[e] = partyFlags;
+    rom[e + 0x20] = size;
+    writeU32(rom, e + 0x24, 0x08000000 + pOff);
+
+    if (i !== 2) {
+      for (let m = 0; m < size; m++) {
+        const mo = pOff + m * stride;
+        writeU16(rom, mo, 0); // iv
+        writeU16(rom, mo + 2, 5 + (i % 6)); // lvl
+        writeU16(rom, mo + 4, i === 1 ? 4 : 19); // Charmander / Rattata
+        if (isCustom) {
+          writeU16(rom, mo + 6, 10); // Scratch
+          writeU16(rom, mo + 8, 45); // Growl
+        }
+      }
+    }
+  }
+
+  // Scripts do Lab do Prof. Carvalho deslocados (+0x27e6c) em 0x001900f9..0x00190280
+  const writeSetVar = (off, varLo, val) => {
+    rom[off] = 0x16;
+    rom[off + 1] = varLo;
+    rom[off + 2] = 0x40;
+    writeU16(rom, off + 3, val);
+  };
+  // Bulbasaur -> Rival Charmander
+  writeSetVar(0x001900f9, 0x01, 0);
+  writeSetVar(0x001900fe, 0x02, 1);
+  writeSetVar(0x00190103, 0x03, 4);
+  // Charmander -> Rival Squirtle
+  writeSetVar(0x00190120, 0x01, 1);
+  writeSetVar(0x00190125, 0x02, 4);
+  writeSetVar(0x0019012a, 0x03, 7);
+  // Squirtle -> Rival Bulbasaur
+  writeSetVar(0x00190145, 0x01, 2);
+  writeSetVar(0x0019014a, 0x02, 7);
+  writeSetVar(0x0019014f, 0x03, 1);
+
+  return rom;
+}
+
+test('FireRed Co-op SLNET profile resolves BPS-shifted offsets and randomizes wild, trainers, 2v2 partners, and starters deterministically', () => {
+  const rom = buildSyntheticFireRedSlNetRom();
+  const snapshot = new Uint8Array(rom);
+
+  assert.equal(isFireRedSlNetRom(rom), true);
+  const header = parseGbaRomHeader(rom);
+  assert.equal(header.isFireRedSlNet, true);
+  assert.equal(header.gameVersion, 'firered');
+  assert.equal(header.profile.wildHeadersOffset, 0x005b8218);
+  assert.equal(header.profile.trainersOffset, 0x00221a80);
+  assert.equal(header.profile.speciesNamesOffset, 0x00228e98);
+  assert.equal(header.profile.frontPicTableOffset, 0x00218064);
+  assert.equal(header.profile.paletteTableOffset, 0x0021a2c4);
+  assert.equal(header.profile.iconTableOffset, 0x004bdfe8);
+  assert.deepEqual(header.profile.starterScanWindow, [0x0018e000, 0x00193000]);
+
+  assert.equal(findWildMonHeadersOffset(rom, header.profile), 0x005b8218);
+  assert.equal(findTrainersOffset(rom, header.profile), 0x00221a80);
+
+  const cfg = {
+    enabled: true,
+    seed: 'SLN-COOP77',
+    wildEncounters: true,
+    trainers: true,
+    starters: true,
+    powerScaled: true,
+    banLegendaries: true
+  };
+  const r1 = randomizeGbaRom(rom, cfg);
+  const r2 = randomizeGbaRom(rom, cfg);
+  const rOther = randomizeGbaRom(rom, { ...cfg, seed: 'SLN-COOP99' });
+
+  assert.equal(r1.applied, true);
+  assert.equal(r1.isFireRedSlNet, true);
+  assert.equal(r1.headersOffset, 0x005b8218);
+  assert.equal(r1.trainersOffset, 0x00221a80);
+  assert.equal(r1.routesPatched, 2);
+  assert.equal(r1.slotsPatched, 24);
+  assert.equal(r1.startersPatched, 3);
+  assert.equal(r1.starterIds.length, 3);
+  assert.equal(new Set(r1.starterIds).size, 3);
+  assert.ok(r1.partnersExpanded >= 15, 'Treinadores partySize=1 devem ser expandidos para 2v2');
+  assert.deepEqual(rom, snapshot, 'ROM base patchada não deve ser mutada');
+  assert.deepEqual(r1.romBytes, r2.romBytes, 'Mesma seed deve gerar ROM Co-op idêntica para ambos os jogadores');
+  assert.notDeepEqual(r1.romBytes, rOther.romBytes, 'Seeds diferentes devem gerar dados distintos');
+
+  // Marcador SNDR no tail para rebuilds futuros do hook C
+  const marker =
+    r1.romBytes[0x00fffff0] |
+    (r1.romBytes[0x00fffff1] << 8) |
+    (r1.romBytes[0x00fffff2] << 16) |
+    (r1.romBytes[0x00fffff3] << 24);
+  assert.equal(marker >>> 0, 0x524e4453);
+
+  // Treinadores 1 e 2 compartilham o mesmo ponteiro expandido e possuem 2 espécies distintas não lendárias
+  const tr1Off = 0x00221a80 + 1 * 40;
+  const tr2Off = 0x00221a80 + 2 * 40;
+  const readU32At = (b, o) => (b[o] | (b[o + 1] << 8) | (b[o + 2] << 16) | (b[o + 3] << 24)) >>> 0;
+  assert.equal(r1.romBytes[tr1Off + 0x20], 2);
+  assert.equal(r1.romBytes[tr2Off + 0x20], 2);
+  const tr1Ptr = readU32At(r1.romBytes, tr1Off + 0x24);
+  const tr2Ptr = readU32At(r1.romBytes, tr2Off + 0x24);
+  assert.equal(tr1Ptr, tr2Ptr, 'Deduplicação deve manter treinadores compartilhados apontando para a mesma party expandida');
+  assert.ok(tr1Ptr >= 0x08d00000 && tr1Ptr < 0x09000000);
+  const pOff = tr1Ptr - 0x08000000;
+  const leadInt = r1.romBytes[pOff + 4] | (r1.romBytes[pOff + 5] << 8);
+  const partnerInt = r1.romBytes[pOff + 8 + 4] | (r1.romBytes[pOff + 8 + 5] << 8);
+  assert.notEqual(leadInt, partnerInt, 'Parceiro 2v2 deve ser distinto do lead');
+  assert.equal(GEN3_LEGENDARY_IDS.has(internalToNationalSpeciesId(partnerInt)), false);
+
+  // Treinador 3 (custom moves, stride 16) preserva golpes customizados ao expandir para 2 Pokémon
+  const tr3Off = 0x00221a80 + 3 * 40;
+  assert.equal(r1.romBytes[tr3Off + 0x20], 2);
+  const p3Off = readU32At(r1.romBytes, tr3Off + 0x24) - 0x08000000;
+  assert.equal(r1.romBytes[p3Off + 16 + 6], 10);
+  assert.equal(r1.romBytes[p3Off + 16 + 8], 45);
+
+  // Iniciais no script deslocado (+0x27e6c) foram atualizados para as espécies sorteadas
+  const bulbaChoiceInt = r1.romBytes[0x001900fe + 3] | (r1.romBytes[0x001900fe + 4] << 8);
+  assert.equal(bulbaChoiceInt, nationalToInternalSpeciesId(r1.starterIds[0]));
+
+  // Catálogo lê a ROM randomizada SLNET corretamente
+  const catalog = new Gen3RomCatalog(r1.romBytes, 'FireRed.gba');
+  const summary = catalog.getSummary();
+  assert.equal(summary.isFireRedSlNet, true);
+  assert.equal(summary.encountersFromRom, true);
+  assert.equal(summary.namesFromRom, true);
+  catalog.dispose();
+});
+
+test('FireRed Co-op SLNET patch preservation invariants hold in MgbaBridge and app reload/erase flows', () => {
+  const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
+  const mgbaSrc = fs.readFileSync(path.join(ROOT, 'public/js/emulator/mgba-bridge.js'), 'utf8');
+  const cSrc = fs.readFileSync(path.join(ROOT, 'tools/pokefirered-coop/src/soulinker_battle.c'), 'utf8');
+
+  assert.ok(mgbaSrc.includes('cleanBaseBytes = null'), 'loadRomFile deve aceitar cleanBaseBytes');
+  assert.ok(mgbaSrc.includes('cleanBaseBytes: this._cleanRomBytes'), 'eraseSaveData deve preservar _cleanRomBytes');
+  assert.ok(appSrc.includes('let patchedCleanBytes = rawBytes;'), 'loadGbaRomFromFile deve guardar a base patchada sem randomização');
+  assert.ok(appSrc.includes('cleanBaseBytes: patchedCleanBytes'), 'loadGbaRomFromFile deve repassar patchedCleanBytes ao emulador');
+  assert.ok(appSrc.includes('let overrideBytes = cleanBytes;'), 'Desativar randomizer deve recarregar cleanBytes em vez de null');
+  assert.ok(appSrc.includes('0x524E4453') || cSrc.includes('0x524E4453u'), 'Hook C deve verificar marcador SNDR');
+  assert.ok(cSrc.includes('0x524E4453u'), 'soulinker_battle.c deve checar marcador SNDR');
+});
+
 

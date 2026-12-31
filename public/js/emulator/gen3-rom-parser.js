@@ -58,6 +58,27 @@ const ROM_PROFILES = {
     trainersOffset: 0x0023eac8,
     trainersCount: 743
   },
+  BPRE_SLNET: {
+    gameVersion: 'firered',
+    gameName: 'Pokémon FireRed Co-op (SLNET)',
+    isFireRedSlNet: true,
+    wildHeadersPtrSlots: [
+      0x00166318, 0x00166870, 0x001668d4, 0x00166988, 0x001669b4,
+      0x001669e4, 0x00166ac0, 0x00166b3c, 0x00166d24, 0x00167008
+    ],
+    wildHeadersOffset: 0x005b8218,
+    speciesNamesOffset: 0x00228e98,
+    frontPicTableOffset: 0x00218064,
+    backPicTableOffset: 0x00219504,
+    paletteTableOffset: 0x0021a2c4,
+    iconTableOffset: 0x004bdfe8,
+    iconPalIndexOffset: 0x004be6c8,
+    iconPalettesOffset: 0x004be880,
+    trainersOffset: 0x00221a80,
+    trainersCount: 743,
+    starterScanWindow: [0x0018e000, 0x00193000],
+    freeSpaceHint: 0x00d00000
+  },
   BPRE_1: {
     gameVersion: 'firered',
     gameName: 'Pokémon FireRed v1.1',
@@ -275,6 +296,38 @@ export function isQuetzalRom(rom, fileName = '') {
   return false;
 }
 
+/**
+ * Detecta ROMs Pokémon FireRed patcheadas com o mod Co-op SLNET (`firered-coop-slnet.bps`).
+ * Verifica game code BPRE e assinatura ASCII "SLNET001" compilada na ROM.
+ */
+export function isFireRedSlNetRom(romBytes) {
+  if (!romBytes || romBytes.length < 0x100000) return false;
+  if (
+    romBytes[0xac] !== 0x42 ||
+    romBytes[0xad] !== 0x50 ||
+    romBytes[0xae] !== 0x52 ||
+    romBytes[0xaf] !== 0x45
+  ) {
+    return false;
+  }
+  const limit = Math.min(romBytes.length - 8, 0x01000000);
+  for (let i = 0; i < limit; i += 1) {
+    if (
+      romBytes[i] === 0x53 &&
+      romBytes[i + 1] === 0x4c &&
+      romBytes[i + 2] === 0x4e &&
+      romBytes[i + 3] === 0x45 &&
+      romBytes[i + 4] === 0x54 &&
+      romBytes[i + 5] === 0x30 &&
+      romBytes[i + 6] === 0x30 &&
+      romBytes[i + 7] === 0x31
+    ) {
+      return true;
+    }
+  }
+  return false;
+}
+
 export function parseGbaRomHeader(rom, fileName = '') {
   if (!rom || rom.length < 0xc0) {
     return {
@@ -284,6 +337,7 @@ export function parseGbaRomHeader(rom, fileName = '') {
       gameVersion: 'emerald',
       gameName: 'ROM GBA',
       isQuetzal: isQuetzalRom(rom, fileName),
+      isFireRedSlNet: false,
       isRomHack: false
     };
   }
@@ -299,9 +353,12 @@ export function parseGbaRomHeader(rom, fileName = '') {
     if (c >= 0x20 && c <= 0x7e) gameCode += String.fromCharCode(c);
   }
   const revision = rom[0xbc];
-  const profileKey = `${gameCode}_${revision}`;
-  const profile = ROM_PROFILES[profileKey] || ROM_PROFILES[`${gameCode}_0`] || null;
   const quetzal = isQuetzalRom(rom, fileName);
+  const slNet = !quetzal && isFireRedSlNetRom(rom);
+  const profileKey = `${gameCode}_${revision}`;
+  const profile = slNet
+    ? ROM_PROFILES.BPRE_SLNET
+    : (ROM_PROFILES[profileKey] || ROM_PROFILES[`${gameCode}_0`] || null);
 
   let gameVersion = profile?.gameVersion || 'emerald';
   if (!profile && (gameCode.startsWith('BPR') || gameCode.startsWith('BPG'))) {
@@ -320,6 +377,7 @@ export function parseGbaRomHeader(rom, fileName = '') {
     gameName,
     profile: quetzal ? null : profile,
     isQuetzal: quetzal,
+    isFireRedSlNet: slNet,
     isRomHack: quetzal || rom.length > 16 * 1024 * 1024
   };
 }
@@ -1614,6 +1672,7 @@ export class Gen3RomCatalog {
       gameCode: this.header.gameCode,
       gameName: this.header.gameName,
       gameVersion: this.header.gameVersion,
+      isFireRedSlNet: Boolean(this.header.isFireRedSlNet),
       routesDiscovered: Object.keys(this.routesById).length,
       namesFromRom: this.namesFromRom,
       spritesFromRom: this.spritesFromRom,

@@ -8,6 +8,9 @@
  *  - Localização exata e validada por checksum da EWRAM / IWRAM no heap WebAssembly
  */
 
+import { isFireRedSlNetRom } from './gen3-rom-parser.js';
+export { isFireRedSlNetRom };
+
 export const DEFAULT_KEYMAP = {
   Up: { code: 'ArrowUp', label: '↑' },
   Down: { code: 'ArrowDown', label: '↓' },
@@ -198,35 +201,6 @@ export function hasSlNetMailboxInEwram(heap, ewramBase) {
   if (checkAt(SLNET_EWRAM_KNOWN_OFF)) return true;
   for (let off = 0x1b000; off <= 0x3f7c0; off += 4) {
     if (heap[ewramBase + off] === 0x53 && checkAt(off)) return true;
-  }
-  return false;
-}
-
-export function isFireRedSlNetRom(romBytes) {
-  if (!romBytes || romBytes.length < 0x100000) return false;
-  // Game code BPRE (FireRed) + ASCII "SLNET001" compiled into ROM
-  if (
-    romBytes[0xac] !== 0x42 ||
-    romBytes[0xad] !== 0x50 ||
-    romBytes[0xae] !== 0x52 ||
-    romBytes[0xaf] !== 0x45
-  ) {
-    return false;
-  }
-  const limit = Math.min(romBytes.length - 8, 0x01000000);
-  for (let i = 0; i < limit; i += 1) {
-    if (
-      romBytes[i] === 0x53 &&
-      romBytes[i + 1] === 0x4c &&
-      romBytes[i + 2] === 0x4e &&
-      romBytes[i + 3] === 0x45 &&
-      romBytes[i + 4] === 0x54 &&
-      romBytes[i + 5] === 0x30 &&
-      romBytes[i + 6] === 0x30 &&
-      romBytes[i + 7] === 0x31
-    ) {
-      return true;
-    }
   }
   return false;
 }
@@ -934,6 +908,7 @@ export class MgbaBridge {
     this._lastRomFile = null;
     this._lastRomBytes = null;
     this._cleanRomBytes = null;
+    this._rawRomBytes = null;
     this.linkCableActive = false;
     this.linkLocalSlot = 1;
     this.linkActivePlayer = 1;
@@ -1373,12 +1348,17 @@ export class MgbaBridge {
     }
   }
 
-  async loadRomFile(file, romBytesOverride = null) {
+  async loadRomFile(file, romBytesOverride = null, { cleanBaseBytes = null } = {}) {
     const rawBuffer = await file.arrayBuffer();
-    const cleanBytes = new Uint8Array(rawBuffer);
+    const rawBytes = new Uint8Array(rawBuffer);
+    const cleanBytes =
+      cleanBaseBytes instanceof Uint8Array && cleanBaseBytes.length > 0
+        ? cleanBaseBytes
+        : rawBytes;
     const bytes = romBytesOverride instanceof Uint8Array ? romBytesOverride : cleanBytes;
     this.romName = file.name;
     this._lastRomFile = file;
+    this._rawRomBytes = rawBytes;
     this._cleanRomBytes = cleanBytes;
     this._lastRomBytes = bytes;
     this.isFireRedSlNet = isFireRedSlNetRom(bytes);
@@ -2040,7 +2020,9 @@ export class MgbaBridge {
     this.detectedLayout = null;
 
     if (reloadRom && this._lastRomFile) {
-      await this.loadRomFile(this._lastRomFile, romBytesOverride || this._lastRomBytes);
+      await this.loadRomFile(this._lastRomFile, romBytesOverride || this._lastRomBytes, {
+        cleanBaseBytes: this._cleanRomBytes
+      });
       return { erased: true, reloaded: true };
     }
     return { erased: true, reloaded: false };

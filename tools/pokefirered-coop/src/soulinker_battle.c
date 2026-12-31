@@ -511,6 +511,24 @@ u16 SouLinker_PickThematicPartnerSpecies(u16 trainerNum, u16 leadSpecies, u8 lea
     }
 }
 
+static u16 PickDeterministicRandomPartnerSpecies(u16 trainerNum, u16 leadSpecies)
+{
+    /* Exclude legendaries/mythicals (Articuno..Mew, Johto/Hoenn legendaries) for safe future BPS rebuilds */
+    u32 hash = (sSharedBattleSeed ^ ((u32)trainerNum * 0x9E3779B1u) ^ ((u32)leadSpecies * 0x85EBCA6Bu));
+    u32 attempts;
+    hash ^= hash >> 16;
+    hash *= 0x7FEB352Du;
+    hash ^= hash >> 15;
+    for (attempts = 0; attempts < 16; attempts++)
+    {
+        u16 cand = (u16)(1 + ((hash + attempts * 37u) % 151u));
+        if (cand != leadSpecies && cand != SPECIES_ARTICUNO && cand != SPECIES_ZAPDOS
+            && cand != SPECIES_MOLTRES && cand != SPECIES_MEWTWO && cand != SPECIES_MEW)
+            return cand;
+    }
+    return PickDistinctSpecies(leadSpecies, SPECIES_PIDGEY, SPECIES_RATTATA, SPECIES_EEVEE);
+}
+
 void SouLinker_OnCreateNpcTrainerParty(struct Pokemon *party, u16 trainerNum)
 {
     u16 leadSpecies;
@@ -522,14 +540,18 @@ void SouLinker_OnCreateNpcTrainerParty(struct Pokemon *party, u16 trainerNum)
     if (!sCoopBattleActive || trainerNum == TRAINER_SECRET_BASE)
         return;
 
-    /* Ensure every NPC trainer has at least 2 thematic Pokemon in 2v2 Co-op battles */
+    /* Ensure every NPC trainer has at least 2 Pokemon in 2v2 Co-op battles.
+     * Randomized FireRed SLNET ROMs already expand partySize 1 -> 2 in gTrainers,
+     * so this hook serves as a fallback for unrandomized or future-rebuilt ROMs. */
     if (gTrainers[trainerNum].partySize == 1)
     {
         leadSpecies = GetMonData(&party[0], MON_DATA_SPECIES);
         leadLevel = GetMonData(&party[0], MON_DATA_LEVEL);
         if (leadSpecies != SPECIES_NONE && leadSpecies != SPECIES_EGG)
         {
-            partnerSpecies = SouLinker_PickThematicPartnerSpecies(trainerNum, leadSpecies, leadLevel);
+            partnerSpecies = (*(const vu32 *)0x08FFFFF0 == 0x524E4453u && sSharedBattleSeed != 0)
+                ? PickDeterministicRandomPartnerSpecies(trainerNum, leadSpecies)
+                : SouLinker_PickThematicPartnerSpecies(trainerNum, leadSpecies, leadLevel);
             partnerLevel = (leadLevel > 4) ? (leadLevel - 1) : leadLevel;
             if (partnerLevel < 2)
                 partnerLevel = 2;

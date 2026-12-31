@@ -2537,14 +2537,27 @@ class SoulLinkApp {
       }
     }
 
+    const isSlNetRom = Boolean(
+      info.fireRedCoopPatched ||
+      this.bridge.isFireRedSlNet ||
+      this.romCatalog?.header?.isFireRedSlNet
+    );
+    if (isSlNetRom) {
+      this.monitor.setGameVersion('firered_slnet');
+      this.bridge.preferredGameVersion = 'firered_slnet';
+    }
+
     if (info.randomizerResult?.applied) {
       if (sourceCaption) {
-        sourceCaption.textContent = `Randomizer · ${info.randomizerResult.seed}`;
+        sourceCaption.textContent = isSlNetRom
+          ? `FireRed Co-op · Randomizer ${info.randomizerResult.seed}`
+          : `Randomizer · ${info.randomizerResult.seed}`;
         sourceCaption.classList.remove('hidden');
       }
       const gbaParts = [];
       if (info.randomizerResult.routesPatched > 0) gbaParts.push(`${info.randomizerResult.routesPatched} rotas`);
       if (info.randomizerResult.trainersPatched > 0) gbaParts.push(`${info.randomizerResult.trainersPatched} treinadores`);
+      if (info.randomizerResult.partnersExpanded > 0) gbaParts.push(`${info.randomizerResult.partnersExpanded} duplas 2v2`);
       if (info.randomizerResult.startersPatched > 0) gbaParts.push('3 iniciais');
       const missingParts = [];
       if (this.room?.randomizer?.wildEncounters !== false && info.randomizerResult.routesPatched === 0) missingParts.push('selvagens');
@@ -2555,9 +2568,7 @@ class SoulLinkApp {
         `Randomizer ativo — ${gbaParts.join(', ')} alterados${missingNote}.`,
         missingParts.length ? 'warning' : 'info'
       );
-    } else if (info.fireRedCoopPatched) {
-      this.monitor.setGameVersion('firered_slnet');
-      this.bridge.preferredGameVersion = 'firered_slnet';
+    } else if (isSlNetRom) {
       if (sourceCaption) {
         sourceCaption.textContent = 'FireRed Co-op · SLNET';
         sourceCaption.classList.remove('hidden');
@@ -4786,7 +4797,7 @@ class SoulLinkApp {
       }
 
       const wantsRand = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers || randCfg.starters));
-      let overrideBytes = null;
+      let overrideBytes = cleanBytes;
       let randResult = null;
       if (wantsRand) {
         const workBytes = new Uint8Array(cleanBytes);
@@ -4796,7 +4807,10 @@ class SoulLinkApp {
         }
       }
 
-      const info = await this.bridge.loadRomFile(this.bridge._lastRomFile, overrideBytes);
+      const info = await this.bridge.loadRomFile(this.bridge._lastRomFile, overrideBytes, {
+        cleanBaseBytes: cleanBytes
+      });
+      let isSlNetRom = Boolean(this.bridge.isFireRedSlNet);
       if (info.romBytes && info.romBytes.length >= 192) {
         try {
           if (this.romCatalog) this.romCatalog.dispose();
@@ -4806,24 +4820,41 @@ class SoulLinkApp {
           }
           this.monitor.setRomCatalog(this.romCatalog);
           const summary = this.romCatalog.getSummary();
-          this.bridge.preferredGameVersion = summary.gameVersion;
-          this.monitor.setGameVersion(summary.gameVersion);
+          isSlNetRom = Boolean(summary.isFireRedSlNet || this.bridge.isFireRedSlNet);
+          const effectiveVersion = isSlNetRom ? 'firered_slnet' : summary.gameVersion;
+          this.bridge.preferredGameVersion = effectiveVersion;
+          this.monitor.setGameVersion(effectiveVersion);
           this.monitor.appliedInitialSetDefault = false;
         } catch {}
+      } else if (isSlNetRom) {
+        this.bridge.preferredGameVersion = 'firered_slnet';
+        this.monitor.setGameVersion('firered_slnet');
       }
       this.monitor.resetTracking();
       if (randResult?.applied) {
         if (sourceCaption) {
-          sourceCaption.textContent = `Randomizer · ${randResult.seed}`;
+          sourceCaption.textContent = isSlNetRom
+            ? `FireRed Co-op · Randomizer ${randResult.seed}`
+            : `Randomizer · ${randResult.seed}`;
           sourceCaption.classList.remove('hidden');
         }
         this.showToast(`Randomizer reaplicado automaticamente (Seed ${randResult.seed}).`, 'info');
       } else if (!randCfg.enabled) {
         if (sourceCaption) {
-          sourceCaption.textContent = '';
-          sourceCaption.classList.add('hidden');
+          if (isSlNetRom) {
+            sourceCaption.textContent = 'FireRed Co-op · SLNET';
+            sourceCaption.classList.remove('hidden');
+          } else {
+            sourceCaption.textContent = '';
+            sourceCaption.classList.add('hidden');
+          }
         }
-        this.showToast('Randomizer desativado — ROM original restaurada mantendo seu save.', 'info');
+        this.showToast(
+          isSlNetRom
+            ? 'Randomizer desativado — FireRed Co-op restaurado mantendo seu save.'
+            : 'Randomizer desativado — ROM original restaurada mantendo seu save.',
+          'info'
+        );
       } else if (randResult && !randResult.applied) {
         this.showToast(`Não foi possível aplicar o Randomizer nesta ROM (${randResult.reason || 'incompatível'}).`, 'warning');
       }
@@ -4910,6 +4941,10 @@ class SoulLinkApp {
         reloadRom: Boolean(this.bridge._lastRomFile),
         romBytesOverride: nextRomBytes
       });
+      if (this.bridge.isFireRedSlNet) {
+        this.bridge.preferredGameVersion = 'firered_slnet';
+        this.monitor.setGameVersion('firered_slnet');
+      }
       this._resetLocalRunState();
       const msg =
         reason === 'defeat'
@@ -6676,6 +6711,7 @@ class SoulLinkApp {
       }
 
       let workBytes = rawBytes;
+      let patchedCleanBytes = rawBytes;
 
       // Auto-patch Pokémon FireRed (USA) v1.0 retail (CRC32 0xdd88761c) com o mod Co-op SLNET
       const FIRERED_1_0_CRC32 = 0xdd88761c;
@@ -6685,6 +6721,7 @@ class SoulLinkApp {
           if (patchResp.ok) {
             const patchBytes = new Uint8Array(await patchResp.arrayBuffer());
             workBytes = applyBpsPatch(workBytes, patchBytes, { verifySourceCrc: true });
+            patchedCleanBytes = new Uint8Array(workBytes);
             overrideBytes = workBytes;
             appliedFireRedCoopPatch = true;
           }
@@ -6715,9 +6752,11 @@ class SoulLinkApp {
         this._stopPeerLinkCableLocal({ notifyServer: true, reloadSinglePlayer: false });
       }
       this.slNetBridge?.reset();
-      const info = await this.bridge.loadRomFile(file, overrideBytes);
+      const info = await this.bridge.loadRomFile(file, overrideBytes, {
+        cleanBaseBytes: patchedCleanBytes
+      });
       info.randomizerResult = randResult;
-      info.fireRedCoopPatched = appliedFireRedCoopPatch;
+      info.fireRedCoopPatched = appliedFireRedCoopPatch || Boolean(this.bridge.isFireRedSlNet);
       if (isAutoRestore) {
         this.showToast(this.t('cachedRomLoadedToast', { name: file.name }), 'info');
       } else if (appliedFireRedCoopPatch) {

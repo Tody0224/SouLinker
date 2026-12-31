@@ -24,7 +24,8 @@ export const DEFAULT_RANDOMIZER_CONFIG = {
   trainers: true,
   starters: true,
   powerScaled: true,
-  banLegendaries: true
+  banLegendaries: true,
+  expandCoopPartners: true
 };
 
 // Lendários / Míticos Gen 1–3 (National Dex)
@@ -77,7 +78,8 @@ export function normalizeRandomizerConfig(raw) {
     trainers: src.trainers !== false,
     starters: src.starters !== false,
     powerScaled: src.powerScaled !== false,
-    banLegendaries: src.banLegendaries !== false
+    banLegendaries: src.banLegendaries !== false,
+    expandCoopPartners: src.expandCoopPartners !== false
   };
 }
 
@@ -118,6 +120,39 @@ function readU32(bytes, off) {
 function writeU16(bytes, off, value) {
   bytes[off] = value & 0xff;
   bytes[off + 1] = (value >>> 8) & 0xff;
+}
+
+function writeU32(bytes, off, value) {
+  const v = value >>> 0;
+  bytes[off] = v & 0xff;
+  bytes[off + 1] = (v >>> 8) & 0xff;
+  bytes[off + 2] = (v >>> 16) & 0xff;
+  bytes[off + 3] = (v >>> 24) & 0xff;
+}
+
+function isFreeFfSlice(bytes, start, length) {
+  if (start < 0 || length <= 0 || start + length > bytes.length) return false;
+  for (let i = start; i < start + length; i++) {
+    if (bytes[i] !== 0xff) return false;
+  }
+  return true;
+}
+
+/**
+ * Localiza espaço livre contíguo preenchido com 0xFF (alinhado em 4 bytes) a partir de `startHint`.
+ * Mantém folga de 16 bytes após o término de dados anteriores quando encontra uma nova região.
+ */
+export function findFreeRomSpace(bytes, neededBytes, startHint = 0x00d00000) {
+  if (!bytes || neededBytes <= 0 || startHint >= bytes.length) return -1;
+  const alignedStart = Math.max(0x100, (startHint + 3) & ~3);
+  const limit = bytes.length - neededBytes;
+  for (let off = alignedStart; off <= limit; off += 4) {
+    if (bytes[off] !== 0xff) continue;
+    if (isFreeFfSlice(bytes, off, neededBytes)) {
+      return off;
+    }
+  }
+  return -1;
 }
 
 function buildGen3Pool(banLegendaries) {
@@ -419,8 +454,10 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
       slotsPatched: 0,
       trainersPatched: 0,
       trainerMonsPatched: 0,
+      partnersExpanded: 0,
       startersPatched: 0,
       starterIds: [],
+      isFireRedSlNet: false,
       gameName: ''
     };
   }
@@ -535,12 +572,31 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
   let trainersOffset = -1;
   let trainersPatched = 0;
   let trainerMonsPatched = 0;
+  let partnersExpanded = 0;
 
   if (config.trainers) {
     trainersOffset = findTrainersOffset(patched, header.profile);
     if (trainersOffset >= 0) {
       const trRng = createSeededRng(`GBA-TR:${header.gameCode}:${seed}`);
+      const shouldExpandPartners = Boolean(header.isFireRedSlNet && config.expandCoopPartners);
       const patchedPartyCounts = new Map();
+      const expandedPartyCache = new Map();
+      const freeStartHint = header.profile?.freeSpaceHint ?? 0x00d00000;
+      let freeCursor = -1;
+      const allocateFreeBytes = (neededBytes) => {
+        if (freeCursor >= 0 && isFreeFfSlice(patched, freeCursor, neededBytes)) {
+          const out = freeCursor;
+          freeCursor += (neededBytes + 3) & ~3;
+          return out;
+        }
+        const searchFrom = freeCursor >= 0 ? freeCursor : freeStartHint;
+        const found = findFreeRomSpace(patched, neededBytes, searchFrom);
+        if (found >= 0) {
+          freeCursor = found + ((neededBytes + 3) & ~3);
+        }
+        return found;
+      };
+
       const maxTrainers = header.profile?.trainersCount ? Math.max(header.profile.trainersCount, 900) : 1000;
       let invalidStreak = 0;
 
@@ -570,50 +626,109 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
           continue;
         }
 
-        if (patchedPartyCounts.has(partyOff)) {
-          const prevCount = patchedPartyCounts.get(partyOff);
-          if (prevCount > 0) {
-            trainersPatched++;
-            trainerMonsPatched += prevCount;
-          }
-          invalidStreak = 0;
-          continue;
-        }
-
+        const alreadyPatched = patchedPartyCounts.has(partyOff);
         let changed = 0;
-        let validTrainer = true;
-        for (let m = 0; m < partySize; m++) {
-          const mOff = partyOff + m * stride;
-          const lvl = patched[mOff + 2];
-          const origInternalId = readU16(patched, mOff + 4);
-          if (lvl < 1 || lvl > 100 || origInternalId < 1 || origInternalId > 411) {
-            validTrainer = false;
-            break;
+        let leadInternalId = 0;
+        let leadLevel = 0;
+
+        if (alreadyPatched) {
+          const prevInfo = patchedPartyCounts.get(partyOff);
+          changed = prevInfo.count;
+          leadInternalId = prevInfo.leadInternalId;
+          leadLevel = prevInfo.leadLevel;
+          if (changed > 0) {
+            trainersPatched++;
+            trainerMonsPatched += changed;
           }
-        }
-        if (!validTrainer) {
-          invalidStreak++;
-          if (invalidStreak >= 6) break;
-          continue;
+        } else {
+          let validTrainer = true;
+          for (let m = 0; m < partySize; m++) {
+            const mOff = partyOff + m * stride;
+            const lvl = patched[mOff + 2];
+            const origInternalId = readU16(patched, mOff + 4);
+            if (lvl < 1 || lvl > 100 || origInternalId < 1 || origInternalId > 411) {
+              validTrainer = false;
+              break;
+            }
+          }
+          if (!validTrainer) {
+            invalidStreak++;
+            if (invalidStreak >= 6) break;
+            continue;
+          }
+
+          for (let m = 0; m < partySize; m++) {
+            const mOff = partyOff + m * stride;
+            const lvl = patched[mOff + 2];
+            const origInternalId = readU16(patched, mOff + 4);
+            const origNatId = internalToNationalSpeciesId(origInternalId) || 0;
+            const replacement = pickReplacement(trRng, origNatId, pool, strongPool, weakPool, config.powerScaled, lvl, GEN3_STRONG_IDS);
+            if (replacement) {
+              writeU16(patched, mOff + 4, replacement.internalId);
+              if (m === 0) {
+                leadInternalId = replacement.internalId;
+                leadLevel = lvl;
+              }
+              changed++;
+            }
+          }
+
+          patchedPartyCounts.set(partyOff, { count: changed, leadInternalId, leadLevel });
+          if (changed > 0) {
+            trainersPatched++;
+            trainerMonsPatched += changed;
+          }
         }
 
         invalidStreak = 0;
-        for (let m = 0; m < partySize; m++) {
-          const mOff = partyOff + m * stride;
-          const lvl = patched[mOff + 2];
-          const origInternalId = readU16(patched, mOff + 4);
-          const origNatId = internalToNationalSpeciesId(origInternalId) || 0;
-          const replacement = pickReplacement(trRng, origNatId, pool, strongPool, weakPool, config.powerScaled, lvl, GEN3_STRONG_IDS);
-          if (replacement) {
-            writeU16(patched, mOff + 4, replacement.internalId);
-            changed++;
-          }
-        }
 
-        patchedPartyCounts.set(partyOff, changed);
-        if (changed > 0) {
-          trainersPatched++;
-          trainerMonsPatched += changed;
+        // No FireRed Co-op SLNET, expande treinadores de 1 Pokémon para 2 com parceiro
+        // sorteado pela mesma seed (evita o parceiro fixo temático do hook C em batalhas 2v2).
+        if (shouldExpandPartners && partySize === 1 && leadInternalId > 0) {
+          const cachedExpanded = expandedPartyCache.get(partyOff);
+          if (cachedExpanded) {
+            patched[entryOff + 0x20] = 2;
+            patched[entryOff + 0x21] = 0;
+            patched[entryOff + 0x22] = 0;
+            patched[entryOff + 0x23] = 0;
+            writeU32(patched, entryOff + 0x24, 0x08000000 + cachedExpanded.newOff);
+            partnersExpanded++;
+            trainerMonsPatched++;
+          } else {
+            const neededBytes = stride * 2;
+            const newOff = allocateFreeBytes(neededBytes);
+            if (newOff >= 0) {
+              const partnerLevel = Math.max(2, leadLevel > 4 ? leadLevel - 1 : leadLevel);
+              const leadNatId = internalToNationalSpeciesId(leadInternalId) || 0;
+              let partner = null;
+              for (let attempt = 0; attempt < 12; attempt++) {
+                const candidate = pickReplacement(trRng, leadNatId, pool, strongPool, weakPool, config.powerScaled, partnerLevel, GEN3_STRONG_IDS);
+                if (candidate && (candidate.internalId !== leadInternalId || pool.length <= 1)) {
+                  partner = candidate;
+                  break;
+                }
+              }
+              if (!partner) {
+                partner = pool.find((p) => p.internalId !== leadInternalId) || pool[0] || null;
+              }
+              if (partner) {
+                patched.copyWithin(newOff, partyOff, partyOff + stride);
+                patched.copyWithin(newOff + stride, partyOff, partyOff + stride);
+                writeU16(patched, newOff + stride + 2, partnerLevel);
+                writeU16(patched, newOff + stride + 4, partner.internalId);
+
+                patched[entryOff + 0x20] = 2;
+                patched[entryOff + 0x21] = 0;
+                patched[entryOff + 0x22] = 0;
+                patched[entryOff + 0x23] = 0;
+                writeU32(patched, entryOff + 0x24, 0x08000000 + newOff);
+
+                expandedPartyCache.set(partyOff, { newOff, partnerInternalId: partner.internalId });
+                partnersExpanded++;
+                trainerMonsPatched++;
+              }
+            }
+          }
         }
       }
     }
@@ -637,7 +752,11 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
           starterIds = picked.map((p) => p.natId);
         }
       } else {
+        const customWin = header.profile?.starterScanWindow;
         const count =
+          (Array.isArray(customWin) && customWin.length === 2
+            ? patchFrlgStarters(patched, picked, customWin[0], customWin[1])
+            : 0) ||
           patchFrlgStarters(patched, picked, 0x168000, 0x16d000) ||
           patchFrlgStarters(patched, picked, 0x100000, Math.min(patched.length - 6, 0x800000)) ||
           patchFrlgStarters(patched, picked, 0x100, patched.length - 6);
@@ -651,6 +770,17 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
 
   const applied = slotsPatched > 0 || trainerMonsPatched > 0 || startersPatched > 0;
 
+  if (applied && header.isFireRedSlNet && isFreeFfSlice(patched, 0x00fffff0, 8)) {
+    writeU32(patched, 0x00fffff0, 0x524e4453); // "SNDR"
+    const flags =
+      (config.wildEncounters ? 1 : 0) |
+      (config.trainers ? 2 : 0) |
+      (config.starters ? 4 : 0) |
+      (config.banLegendaries ? 8 : 0) |
+      (config.powerScaled ? 16 : 0);
+    writeU32(patched, 0x00fffff4, flags);
+  }
+
   return {
     romBytes: patched,
     applied,
@@ -662,8 +792,10 @@ export function randomizeGbaRom(romBytes, rawConfig = {}) {
     slotsPatched,
     trainersPatched,
     trainerMonsPatched,
+    partnersExpanded,
     startersPatched,
     starterIds,
+    isFireRedSlNet: Boolean(header.isFireRedSlNet),
     gameName: header.gameName,
     ...(!applied ? { reason: 'versão da ROM incompatível' } : {})
   };
