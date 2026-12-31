@@ -683,3 +683,17 @@ test('Gen3MemoryMonitor.releasePokemon bloqueia alteração da party em combate 
   assert.equal(lastOwnRes.reason, 'LAST_PARTY_MON');
 });
 
+test('Radar gráfico da aba Radar permanece visível em áreas sem itens, modo manual, convidado Co-op e prévia inicial', async () => {
+  const fs = await import('node:fs');
+  const path = await import('node:path');
+  const appJs = fs.readFileSync(path.resolve('public/js/app.js'), 'utf8');
+
+  assert.equal(
+    appJs.includes('if (pose && !this.itemsManualSection && sameMapItems.length > 0)'),
+    false,
+    'Radar gráfico não pode sumir quando subárea está vazia, modo manual ou pose pendente'
+  );
+  assert.ok(appJs.includes('hostLivePoseForItems'), 'Convidado Story Co-op deve herdar pose do host no radar');
+  assert.ok(appJs.includes('data-radar-kind="partner"'), 'Radar deve exibir marcador do parceiro quando no mesmo mapa');
+  assert.ok(appJs.includes('data-radar-uid'), 'Marcadores do radar devem ser clicáveis para destaque');
+});

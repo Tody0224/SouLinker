@@ -5106,6 +5106,17 @@ select option {
   border-radius: 1.5px;
 }
 
+.items-radar-note {
+  font-size: 10px;
+  color: rgba(167, 243, 208, 0.78);
+  text-align: center;
+  padding: 2px 4px 0;
+}
+
+.items-radar-svg [data-radar-uid] {
+  cursor: pointer;
+}
+
 .items-group-title {
   font-family: 'Chakra Petch', sans-serif;
   font-size: 11px;

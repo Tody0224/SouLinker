@@ -2766,7 +2766,22 @@ class SoulLinkApp {
     }
     this.updateCoopHudStatus();
 
-    if (routeOrBattleChanged && this.activeRightTab === 'teams') {
+    if (
+      this.activeRightTab === 'teams' &&
+      routeOrBattleChanged
+    ) {
+      this.renderRightPanel();
+    } else if (
+      this.activeRightTab === 'items' &&
+      (routeOrBattleChanged ||
+        prev?.pose?.x !== msg.pose.x ||
+        prev?.pose?.y !== msg.pose.y ||
+        prev?.pose?.facing !== msg.pose.facing) &&
+      (this._coopGuestStreaming ||
+        (this.localPose &&
+          msg.pose.mapGroup === this.localPose.mapGroup &&
+          msg.pose.mapNum === this.localPose.mapNum))
+    ) {
       this.renderRightPanel();
     }
   }
@@ -5826,10 +5841,25 @@ class SoulLinkApp {
         const freshPose = this._readEffectiveLocalPose();
         if (freshPose) this.localPose = freshPose;
       }
+      const hostPlayerForItems = this.isStoryCoopRoom() ? this.room?.players?.find((p) => p.isHost) : null;
+      const hostLivePoseForItems =
+        !this.isNdsMode() && this._coopGuestStreaming && hostPlayerForItems
+          ? (this.partnerStates.get(hostPlayerForItems.id)?.pose || hostPlayerForItems.pose || null)
+          : null;
+      const poseOwnerId = hostLivePoseForItems && hostPlayerForItems ? hostPlayerForItems.id : this.playerId;
       const flagsBlock = !this.isNdsMode() && this.romLoaded ? this.monitor.readSaveFlagsBlock() : null;
       const varsBlock = !this.isNdsMode() && this.romLoaded ? this.monitor.readSaveVarsBlock() : null;
-      const pose = !this.isNdsMode() ? this.localPose : null;
+      const pose = !this.isNdsMode() ? (this.localPose || hostLivePoseForItems || null) : null;
       const liveLoc = pose ? getFireRedLocationItems(pose.mapGroup, pose.mapNum) : null;
+      const sameMapPartners = pose
+        ? [...this.partnerStates.values()].filter(
+            (ps) =>
+              ps?.pose &&
+              ps.id !== poseOwnerId &&
+              ps.pose.mapGroup === pose.mapGroup &&
+              ps.pose.mapNum === pose.mapNum
+          )
+        : [];
 
       let activeLoc = liveLoc;
       if (this.itemsManualSection && FIRERED_SECTION_ITEMS[this.itemsManualSection]) {
@@ -5928,157 +5958,241 @@ class SoulLinkApp {
         ...serviceList,
         ...staticList
       ].filter((i) => i.onSameMap);
-      let radarHtml = '';
-      if (pose && !this.itemsManualSection && sameMapItems.length > 0) {
-        const W = 220;
-        const H = 126;
-        const cx = W / 2;
-        const cy = H / 2;
-        const maxRange = Math.max(
-          10,
-          ...sameMapItems.map((i) => Math.max(Math.abs(i.rel.dx), Math.abs(i.rel.dy)))
-        );
-        const scaleX = (W / 2 - 14) / maxRange;
-        const scaleY = (H / 2 - 12) / maxRange;
-        // Draw collected items first so uncollected markers and selected highlights stay on top
-        const radarOrdered = [...sameMapItems].sort((a, b) => {
-          const aSel = this.itemsSelectedKey === a.uid ? 1 : 0;
-          const bSel = this.itemsSelectedKey === b.uid ? 1 : 0;
-          if (aSel !== bSel) return aSel - bSel;
-          if (a.collected !== b.collected) return a.collected ? -1 : 1;
-          return 0;
-        });
+      const kindColor = (it) => {
+        if (it.collected) return '#475569';
+        if (it.kind === 'ground') return '#f87171';
+        if (it.kind === 'hidden') return '#fbbf24';
+        if (it.kind === 'npc') return '#c084fc';
+        if (it.kind === 'trade') return '#38bdf8';
+        if (it.kind === 'tutor') return '#fb923c';
+        if (it.kind === 'service') return '#2dd4bf';
+        if (it.kind === 'static') return '#f43f5e';
+        return '#fbbf24';
+      };
 
-        const kindColor = (it) => {
-          if (it.collected) return '#475569';
-          if (it.kind === 'ground') return '#f87171';
-          if (it.kind === 'hidden') return '#fbbf24';
-          if (it.kind === 'npc') return '#c084fc';
-          if (it.kind === 'trade') return '#38bdf8';
-          if (it.kind === 'tutor') return '#fb923c';
-          if (it.kind === 'service') return '#2dd4bf';
-          if (it.kind === 'static') return '#f43f5e';
-          return '#fbbf24';
-        };
+      const kindTooltip = (it) => {
+        if (it.kind === 'npc') return `${it.npc || 'NPC'}: ${it.item} (${it.x}, ${it.y})`;
+        if (it.kind === 'trade') return `Troca (${it.npc}): ${it.give} → ${it.receive} (${it.x}, ${it.y})`;
+        if (it.kind === 'tutor') return `Tutor: ${it.move} (${it.x}, ${it.y})`;
+        if (it.kind === 'service') return `${it.npc}: ${it.service} (${it.x}, ${it.y})`;
+        if (it.kind === 'static') return `${it.species} Lv.${it.level} (${it.x}, ${it.y})`;
+        return `${it.item} (${it.x}, ${it.y})`;
+      };
 
-        const kindTooltip = (it) => {
-          if (it.kind === 'npc') return `${it.npc || 'NPC'}: ${it.item} (${it.x}, ${it.y})`;
-          if (it.kind === 'trade') return `Troca (${it.npc}): ${it.give} → ${it.receive} (${it.x}, ${it.y})`;
-          if (it.kind === 'tutor') return `Tutor: ${it.move} (${it.x}, ${it.y})`;
-          if (it.kind === 'service') return `${it.npc}: ${it.service} (${it.x}, ${it.y})`;
-          if (it.kind === 'static') return `${it.species} Lv.${it.level} (${it.x}, ${it.y})`;
-          return `${it.item} (${it.x}, ${it.y})`;
-        };
+      const W = 220;
+      const H = 126;
+      const cx = W / 2;
+      const cy = H / 2;
+      const isLiveRadar = Boolean(pose && (!this.itemsManualSection || liveLoc?.section === this.itemsManualSection));
 
-        const dotsSvg = radarOrdered
-          .map((it) => {
-            const px = Math.round(cx + it.rel.dx * scaleX);
-            const py = Math.round(cy + it.rel.dy * scaleY);
-            const isSel = this.itemsSelectedKey === it.uid;
-            const color = kindColor(it);
-            const tip = kindTooltip(it);
-            const selRing = isSel
-              ? `<circle cx="${px}" cy="${py}" r="8.5" fill="none" stroke="#38bdf8" stroke-width="1.5" />`
-              : '';
+      const allSectionCoordItems = [
+        ...groundList,
+        ...hiddenList,
+        ...npcList,
+        ...tradeList,
+        ...tutorList,
+        ...serviceList,
+        ...staticList
+      ].filter((it) => Number.isFinite(Number(it.x)) && Number.isFinite(Number(it.y)));
 
-            if (it.kind === 'npc' || it.kind === 'trade' || it.kind === 'tutor') {
-              const r = isSel ? 5.5 : 4.5;
-              const pts = `${px},${py - r} ${px + r},${py} ${px},${py + r} ${px - r},${py}`;
-              return `
-                ${selRing}
-                <polygon points="${pts}" fill="${color}" stroke="#06120e" stroke-width="1" data-radar-kind="${it.kind}">
-                  <title>${escapeHtml(tip)}</title>
-                </polygon>
-              `;
-            }
-            if (it.kind === 'service') {
-              const s = isSel ? 8 : 6.5;
-              const half = s / 2;
-              return `
-                ${selRing}
-                <rect x="${(px - half).toFixed(1)}" y="${(py - half).toFixed(1)}" width="${s}" height="${s}" rx="1.5" fill="${color}" stroke="#06120e" stroke-width="1" data-radar-kind="service">
-                  <title>${escapeHtml(tip)}</title>
-                </rect>
-              `;
-            }
-            if (it.kind === 'static') {
-              const r = isSel ? 5 : 4;
-              const pulse = !it.collected
-                ? `<circle cx="${px}" cy="${py}" r="${r + 2.5}" fill="none" stroke="${color}" stroke-opacity="0.55" stroke-width="1.2" />`
-                : '';
-              return `
-                ${selRing}
-                ${pulse}
-                <circle cx="${px}" cy="${py}" r="${r}" fill="${color}" stroke="#fff1f2" stroke-width="1" data-radar-kind="static">
-                  <title>${escapeHtml(tip)}</title>
-                </circle>
-              `;
-            }
+      let radarItems = [];
+      let originX = 0;
+      let originY = 0;
+      let partnerPoints = [];
+
+      if (isLiveRadar) {
+        radarItems = sameMapItems.map((it) => ({
+          ...it,
+          dx: it.rel.dx,
+          dy: it.rel.dy
+        }));
+        originX = pose.x;
+        originY = pose.y;
+        partnerPoints = sameMapPartners.map((ps) => ({
+          name: ps.name || 'Parceiro',
+          x: ps.pose.x,
+          y: ps.pose.y,
+          dx: Number(ps.pose.x) - Number(pose.x),
+          dy: Number(ps.pose.y) - Number(pose.y)
+        }));
+      } else if (allSectionCoordItems.length > 0) {
+        const preferredMapKey = activeLoc.mapKey || allSectionCoordItems[0].mapKey || '';
+        const previewGroup = preferredMapKey
+          ? allSectionCoordItems.filter((it) => it.mapKey === preferredMapKey)
+          : allSectionCoordItems;
+        const sourceList = previewGroup.length > 0 ? previewGroup : allSectionCoordItems;
+        const xs = sourceList.map((it) => Number(it.x));
+        const ys = sourceList.map((it) => Number(it.y));
+        originX = (Math.min(...xs) + Math.max(...xs)) / 2;
+        originY = (Math.min(...ys) + Math.max(...ys)) / 2;
+        radarItems = sourceList.map((it) => ({
+          ...it,
+          dx: Number(it.x) - originX,
+          dy: Number(it.y) - originY
+        }));
+      }
+
+      const maxRange = Math.max(
+        10,
+        ...radarItems.map((i) => Math.max(Math.abs(i.dx), Math.abs(i.dy))),
+        ...partnerPoints.map((p) => Math.max(Math.abs(p.dx), Math.abs(p.dy)))
+      );
+      const scaleX = (W / 2 - 14) / maxRange;
+      const scaleY = (H / 2 - 12) / maxRange;
+
+      // Draw collected items first so uncollected markers and selected highlights stay on top
+      const radarOrdered = [...radarItems].sort((a, b) => {
+        const aSel = this.itemsSelectedKey === a.uid ? 1 : 0;
+        const bSel = this.itemsSelectedKey === b.uid ? 1 : 0;
+        if (aSel !== bSel) return aSel - bSel;
+        if (a.collected !== b.collected) return a.collected ? -1 : 1;
+        return 0;
+      });
+
+      const dotsSvg = radarOrdered
+        .map((it) => {
+          const px = Math.round(cx + it.dx * scaleX);
+          const py = Math.round(cy + it.dy * scaleY);
+          const isSel = this.itemsSelectedKey === it.uid;
+          const color = kindColor(it);
+          const tip = kindTooltip(it);
+          const selRing = isSel
+            ? `<circle cx="${px}" cy="${py}" r="8.5" fill="none" stroke="#38bdf8" stroke-width="1.5" />`
+            : '';
+
+          if (it.kind === 'npc' || it.kind === 'trade' || it.kind === 'tutor') {
+            const r = isSel ? 5.5 : 4.5;
+            const pts = `${px},${py - r} ${px + r},${py} ${px},${py + r} ${px - r},${py}`;
             return `
               ${selRing}
-              <circle cx="${px}" cy="${py}" r="${isSel ? 4.5 : 3.5}" fill="${color}" stroke="#06120e" stroke-width="1" data-radar-kind="${it.kind}">
+              <polygon points="${pts}" fill="${color}" stroke="#06120e" stroke-width="1" data-radar-kind="${it.kind}" data-radar-uid="${escapeHtml(it.uid)}">
+                <title>${escapeHtml(tip)}</title>
+              </polygon>
+            `;
+          }
+          if (it.kind === 'service') {
+            const s = isSel ? 8 : 6.5;
+            const half = s / 2;
+            return `
+              ${selRing}
+              <rect x="${(px - half).toFixed(1)}" y="${(py - half).toFixed(1)}" width="${s}" height="${s}" rx="1.5" fill="${color}" stroke="#06120e" stroke-width="1" data-radar-kind="service" data-radar-uid="${escapeHtml(it.uid)}">
+                <title>${escapeHtml(tip)}</title>
+              </rect>
+            `;
+          }
+          if (it.kind === 'static') {
+            const r = isSel ? 5 : 4;
+            const pulse = !it.collected
+              ? `<circle cx="${px}" cy="${py}" r="${r + 2.5}" fill="none" stroke="${color}" stroke-opacity="0.55" stroke-width="1.2" />`
+              : '';
+            return `
+              ${selRing}
+              ${pulse}
+              <circle cx="${px}" cy="${py}" r="${r}" fill="${color}" stroke="#fff1f2" stroke-width="1" data-radar-kind="static" data-radar-uid="${escapeHtml(it.uid)}">
                 <title>${escapeHtml(tip)}</title>
               </circle>
             `;
-          })
-          .join('');
+          }
+          return `
+            ${selRing}
+            <circle cx="${px}" cy="${py}" r="${isSel ? 4.5 : 3.5}" fill="${color}" stroke="#06120e" stroke-width="1" data-radar-kind="${it.kind}" data-radar-uid="${escapeHtml(it.uid)}">
+              <title>${escapeHtml(tip)}</title>
+            </circle>
+          `;
+        })
+        .join('');
 
-        const presentKinds = new Set(sameMapItems.map((i) => i.kind));
-        const hasCollected = sameMapItems.some((i) => i.collected);
-        const legendParts = [
-          '<span><i class="items-radar-dot" style="background:#34d399"></i>Você</span>'
-        ];
-        if (presentKinds.has('ground')) {
-          legendParts.push('<span><i class="items-radar-dot" style="background:#f87171"></i>Chão</span>');
-        }
-        if (presentKinds.has('hidden')) {
-          legendParts.push('<span><i class="items-radar-dot" style="background:#fbbf24"></i>Oculto</span>');
-        }
-        if (presentKinds.has('npc')) {
-          legendParts.push('<span><i class="items-radar-dot is-diamond" style="background:#c084fc"></i>NPC</span>');
-        }
-        if (presentKinds.has('trade')) {
-          legendParts.push('<span><i class="items-radar-dot is-diamond" style="background:#38bdf8"></i>Troca</span>');
-        }
-        if (presentKinds.has('tutor')) {
-          legendParts.push('<span><i class="items-radar-dot is-diamond" style="background:#fb923c"></i>Tutor</span>');
-        }
-        if (presentKinds.has('service')) {
-          legendParts.push('<span><i class="items-radar-dot is-square" style="background:#2dd4bf"></i>Serviço</span>');
-        }
-        if (presentKinds.has('static')) {
-          legendParts.push('<span><i class="items-radar-dot" style="background:#f43f5e"></i>Fixo</span>');
-        }
-        if (hasCollected) {
-          legendParts.push('<span><i class="items-radar-dot" style="background:#475569"></i>Feito</span>');
-        }
+      const partnersSvg = partnerPoints
+        .map((p) => {
+          const px = Math.round(cx + p.dx * scaleX);
+          const py = Math.round(cy + p.dy * scaleY);
+          return `
+            <circle cx="${px}" cy="${py}" r="4.2" fill="#f472b6" stroke="#06120e" stroke-width="1" data-radar-kind="partner">
+              <title>${escapeHtml(p.name)} (${p.x}, ${p.y})</title>
+            </circle>
+          `;
+        })
+        .join('');
 
-        const facingAngle =
-          pose.facing === 'right' ? 90 : pose.facing === 'down' ? 180 : pose.facing === 'left' ? 270 : 0;
-
-        radarHtml = `
-          <div class="items-radar-card" data-testid="items-radar">
-            <div class="items-radar-head">
-              <span>Radar do Mapa Atual</span>
-              <span>Você (${pose.x}, ${pose.y})</span>
-            </div>
-            <svg class="items-radar-svg" viewBox="0 0 ${W} ${H}" aria-label="Radar de itens e NPCs no mapa">
-              <line x1="${cx}" y1="0" x2="${cx}" y2="${H}" stroke="rgba(52,211,153,0.18)" stroke-dasharray="3 3" />
-              <line x1="0" y1="${cy}" x2="${W}" y2="${cy}" stroke="rgba(52,211,153,0.18)" stroke-dasharray="3 3" />
-              <circle cx="${cx}" cy="${cy}" r="28" fill="none" stroke="rgba(52,211,153,0.14)" />
-              <circle cx="${cx}" cy="${cy}" r="54" fill="none" stroke="rgba(52,211,153,0.10)" />
-              ${dotsSvg}
-              <g transform="rotate(${facingAngle} ${cx} ${cy})" data-facing="${escapeHtml(pose.facing || 'down')}">
-                <path d="M ${cx} ${cy} L ${cx - 12} ${cy - 24} A 26 26 0 0 1 ${cx + 12} ${cy - 24} Z" fill="rgba(52,211,153,0.18)" />
-                <polygon points="${cx},${cy - 6} ${cx + 4.5},${cy + 4.5} ${cx},${cy + 2} ${cx - 4.5},${cy + 4.5}" fill="#34d399" stroke="#052e16" stroke-width="1" />
-              </g>
-            </svg>
-            <div class="items-radar-legend">
-              ${legendParts.join('')}
-            </div>
-          </div>
-        `;
+      const presentKinds = new Set(radarItems.map((i) => i.kind));
+      const hasCollected = radarItems.some((i) => i.collected);
+      const legendParts = [];
+      if (isLiveRadar) {
+        legendParts.push('<span><i class="items-radar-dot" style="background:#34d399"></i>Você</span>');
       }
+      if (partnerPoints.length > 0) {
+        legendParts.push('<span><i class="items-radar-dot" style="background:#f472b6"></i>Parceiro</span>');
+      }
+      if (presentKinds.has('ground')) {
+        legendParts.push('<span><i class="items-radar-dot" style="background:#f87171"></i>Chão</span>');
+      }
+      if (presentKinds.has('hidden')) {
+        legendParts.push('<span><i class="items-radar-dot" style="background:#fbbf24"></i>Oculto</span>');
+      }
+      if (presentKinds.has('npc')) {
+        legendParts.push('<span><i class="items-radar-dot is-diamond" style="background:#c084fc"></i>NPC</span>');
+      }
+      if (presentKinds.has('trade')) {
+        legendParts.push('<span><i class="items-radar-dot is-diamond" style="background:#38bdf8"></i>Troca</span>');
+      }
+      if (presentKinds.has('tutor')) {
+        legendParts.push('<span><i class="items-radar-dot is-diamond" style="background:#fb923c"></i>Tutor</span>');
+      }
+      if (presentKinds.has('service')) {
+        legendParts.push('<span><i class="items-radar-dot is-square" style="background:#2dd4bf"></i>Serviço</span>');
+      }
+      if (presentKinds.has('static')) {
+        legendParts.push('<span><i class="items-radar-dot" style="background:#f43f5e"></i>Fixo</span>');
+      }
+      if (hasCollected) {
+        legendParts.push('<span><i class="items-radar-dot" style="background:#475569"></i>Feito</span>');
+      }
+
+      const facingAngle = pose
+        ? (pose.facing === 'right' ? 90 : pose.facing === 'down' ? 180 : pose.facing === 'left' ? 270 : 0)
+        : 0;
+
+      const playerSvg = isLiveRadar
+        ? `<g transform="rotate(${facingAngle} ${cx} ${cy})" data-facing="${escapeHtml(pose.facing || 'down')}">
+             <path d="M ${cx} ${cy} L ${cx - 12} ${cy - 24} A 26 26 0 0 1 ${cx + 12} ${cy - 24} Z" fill="rgba(52,211,153,0.18)" />
+             <polygon points="${cx},${cy - 6} ${cx + 4.5},${cy + 4.5} ${cx},${cy + 2} ${cx - 4.5},${cy + 4.5}" fill="#34d399" stroke="#052e16" stroke-width="1" />
+           </g>`
+        : `<circle cx="${cx}" cy="${cy}" r="3.5" fill="none" stroke="rgba(52,211,153,0.55)" stroke-width="1.2" />`;
+
+      let radarStatusNote = '';
+      if (!pose) {
+        radarStatusNote = 'Carregue a ROM para rastrear sua posição ao vivo.';
+      } else if (!isLiveRadar) {
+        radarStatusNote = `Prévia de ${activeLoc.sectionName} · Você está em ${liveLoc?.sectionName || 'outro mapa'}.`;
+      } else if (sameMapItems.length === 0) {
+        radarStatusNote =
+          totalCollectibles > 0
+            ? `Nenhum item direto nesta subárea · ${totalCollectibles} recurso(s) em outras áreas.`
+            : 'Área limpa — nenhum item direto neste mapa.';
+      }
+
+      const radarTitle = isLiveRadar ? 'Radar do Mapa Atual' : `Radar · ${activeLoc.sectionName}`;
+      const radarRightMeta = pose ? `Você (${pose.x}, ${pose.y})` : 'Aguardando posição';
+
+      const radarHtml = `
+        <div class="items-radar-card" data-testid="items-radar">
+          <div class="items-radar-head">
+            <span>${escapeHtml(radarTitle)}</span>
+            <span>${escapeHtml(radarRightMeta)}</span>
+          </div>
+          <svg class="items-radar-svg" viewBox="0 0 ${W} ${H}" aria-label="Radar de itens e NPCs no mapa">
+            <line x1="${cx}" y1="0" x2="${cx}" y2="${H}" stroke="rgba(52,211,153,0.18)" stroke-dasharray="3 3" />
+            <line x1="0" y1="${cy}" x2="${W}" y2="${cy}" stroke="rgba(52,211,153,0.18)" stroke-dasharray="3 3" />
+            <circle cx="${cx}" cy="${cy}" r="28" fill="none" stroke="rgba(52,211,153,0.14)" />
+            <circle cx="${cx}" cy="${cy}" r="54" fill="none" stroke="rgba(52,211,153,0.10)" />
+            ${dotsSvg}
+            ${partnersSvg}
+            ${playerSvg}
+          </svg>
+          ${radarStatusNote ? `<div class="items-radar-note">${escapeHtml(radarStatusNote)}</div>` : ''}
+          ${legendParts.length > 0 ? `<div class="items-radar-legend">${legendParts.join('')}</div>` : ''}
+        </div>
+      `;
 
       const renderCollectibleCard = (it) => {
         let titleText = '';
@@ -6298,9 +6412,9 @@ class SoulLinkApp {
         });
       });
 
-      container.querySelectorAll('[data-item-uid]').forEach((row) => {
-        row.addEventListener('click', () => {
-          const uid = row.dataset.itemUid || '';
+      container.querySelectorAll('[data-item-uid], [data-radar-uid]').forEach((el) => {
+        el.addEventListener('click', () => {
+          const uid = el.dataset.itemUid || el.dataset.radarUid || '';
           this.itemsSelectedKey = this.itemsSelectedKey === uid ? '' : uid;
           this.renderRightPanel();
         });
