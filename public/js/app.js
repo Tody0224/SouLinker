@@ -6206,14 +6206,14 @@ class SoulLinkApp {
             : 'Área limpa — nenhum item direto neste mapa.';
       }
 
-      const radarTitle = isLiveRadar ? 'Radar do Mapa Atual' : `Radar · ${activeLoc.sectionName}`;
-      const radarRightMeta = pose ? `Você (${pose.x}, ${pose.y})` : 'Aguardando posição';
+      const radarTitle = isLiveRadar ? '' : `Radar · ${activeLoc.sectionName}`;
+      const radarRightMeta = pose ? `Coordenadas (${pose.x}, ${pose.y})` : 'Aguardando posição';
 
       const radarHtml = `
         <div class="items-radar-card" data-testid="items-radar">
-          <div class="items-radar-head">
-            <span>${escapeHtml(radarTitle)}</span>
-            <span>${escapeHtml(radarRightMeta)}</span>
+          <div class="items-radar-head${radarTitle ? '' : ' is-solo-meta'}">
+            ${radarTitle ? `<span>${escapeHtml(radarTitle)}</span>` : ''}
+            <span class="items-radar-coords">${escapeHtml(radarRightMeta)}</span>
           </div>
           <svg class="items-radar-svg" viewBox="0 0 ${W} ${H}" aria-label="Radar de itens e NPCs no mapa">
             <line x1="${cx}" y1="0" x2="${cx}" y2="${H}" stroke="rgba(52,211,153,0.18)" stroke-dasharray="3 3" />
@@ -6399,9 +6399,7 @@ class SoulLinkApp {
               <span>${totalCollectibles > 0 ? `${collectedCount}/${totalCollectibles} feitos` : `${shopsList.length + serviceList.length} recurso(s)`}</span>
             </div>
             <select id="items-section-select" class="items-section-select" aria-label="Escolher cidade ou rota de Kanto">
-              <option value="" ${!this.itemsManualSection ? 'selected' : ''}>${
-                liveLoc ? `Mapa Atual (Auto · ${escapeHtml(liveLoc.sectionName)})` : 'Mapa Atual (Auto · carregue a ROM)'
-              }</option>
+              <option value="" ${!this.itemsManualSection ? 'selected' : ''}>Mapa Atual</option>
               ${allSectionsSorted
                 .map(
                   (s) =>

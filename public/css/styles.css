@@ -5063,13 +5063,24 @@ select option {
 
 .items-radar-head {
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
   justify-content: space-between;
+  gap: 2px 8px;
   font-size: 11px;
   color: #86efac;
   font-family: 'Chakra Petch', sans-serif;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+.items-radar-head.is-solo-meta {
+  justify-content: flex-end;
+}
+
+.items-radar-coords {
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
 }
 
 .items-radar-svg {
