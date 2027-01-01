@@ -1,6 +1,6 @@
 {
   "version": "3.0.0",
-  "releaseBaseUrl": "",
+  "releaseBaseUrl": "https://github.com/Tody0224/SouLinker/releases/download/v3.0.0",
   "workflowPath": ".github/workflows/build-desktop.yml",
   "platforms": {
     "windows": {
