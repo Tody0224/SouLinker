@@ -46,7 +46,7 @@ export const TRANSLATIONS = {
 
     // Console overlays & toolbar
     loadGbaRomTitle: 'Carregar ROM Portátil 32-bit (.gba)',
-    loadGbaRomDesc: 'Selecione seu arquivo local (.gba). Nenhuma ROM ou patch é fornecido pelo aplicativo.',
+    loadGbaRomDesc: 'Selecione seu arquivo (.gba).',
     loadFireRedCoopDesc: 'Selecione sua ROM local (.gba) compatível com Perfil B para jogar em modo cooperativo.',
     loadEmeraldDesc: 'Selecione sua ROM local (.gba) compatível com Perfil A para jogar.',
     loadNdsRomTitle: 'Carregar ROM Tela Dupla (.nds)',
@@ -184,7 +184,7 @@ export const TRANSLATIONS = {
 
     // Console overlays & toolbar
     loadGbaRomTitle: 'Load 32-bit Handheld ROM (.gba)',
-    loadGbaRomDesc: 'Select your local file (.gba). No ROMs or patches are bundled with this app.',
+    loadGbaRomDesc: 'Select your file (.gba).',
     loadFireRedCoopDesc: 'Select your local Profile B (.gba) ROM for co-op play.',
     loadEmeraldDesc: 'Select your local Profile A (.gba) ROM to play.',
     loadNdsRomTitle: 'Load Dual-Screen ROM (.nds)',

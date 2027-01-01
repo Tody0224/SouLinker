@@ -4,9 +4,9 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>SouLinker — Emulador Co-op para Portáteis</title>
-  <meta name="description" content="SouLinker — Emulador cooperativo de portáteis 32-bit e Dual-Screen em tempo real para PC (Web/PWA) e App Android independente." />
+  <meta name="description" content="Jogue seus portáteis favoritos em modo cooperativo online no PC, Linux ou celular Android." />
   <meta property="og:title" content="SouLinker — Emulador Co-op para Portáteis" />
-  <meta property="og:description" content="Jogue suas próprias ROMs portáteis em modo cooperativo online, Link Cable, randomizer por seed e patches locais (.bps/.ips)." />
+  <meta property="og:description" content="Jogue ROMs em modo cooperativo online, Link Cable, randomizer e patches (.bps/.ips) no PC ou celular." />
   <meta property="og:type" content="website" />
   <meta name="theme-color" content="#080A0E" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -40,7 +40,7 @@
 
       <div class="header-actions">
         <button type="button" class="portal-btn portal-btn-secondary hidden" data-pwa-install-btn>
-          Instalar PWA
+          Instalar App
         </button>
         <a href="/play" class="portal-btn portal-btn-primary">Abrir Emulador PC</a>
       </div>
@@ -51,45 +51,42 @@
     <section class="hero-section">
       <div class="portal-container hero-grid">
         <div class="hero-copy">
-          <p class="hero-kicker">EMULADOR CO-OP CLEAN-ROOM · WEB &amp; ANDROID</p>
-          <h1>Jogue portáteis clássicos em <span>Co-op Online</span> no navegador ou celular.</h1>
+          <h1>Jogue portáteis em <span>Co&#8209;op Online</span>.</h1>
           <p class="hero-lead">
-            Carregue seus próprios arquivos locais <code>.gba</code> ou <code>.nds</code>, aplique patches
-            <code>.bps</code> / <code>.ips</code> na memória e sincronize partidas cooperativas com amigos em
-            tempo real — sem downloads pesados e sem conteúdo proprietário embutido.
+            Abra suas ROMs <code>.gba</code> ou <code>.nds</code> e jogue com amigos no PC ou celular.
           </p>
 
           <div class="hero-cta-row">
-            <a href="/play" class="portal-btn portal-btn-primary">Jogar no PC (Web)</a>
-            <a href="/mobile" class="portal-btn portal-btn-mint">Abrir App Mobile</a>
+            <a href="/play" class="portal-btn portal-btn-primary">Jogar no PC</a>
+            <a href="/mobile" class="portal-btn portal-btn-mint">Abrir no Celular</a>
             <button type="button" class="portal-btn portal-btn-secondary hidden" data-pwa-install-btn>
-              Instalar App (PWA)
+              Instalar App
             </button>
           </div>
 
           <div class="hero-facts">
             <div class="hero-fact">
-              <strong>32-bit &amp; Dual-Screen</strong>
-              <span>Núcleos WASM de baixa latência no dispositivo</span>
+              <strong>32-bit e Tela Dupla</strong>
+              <span>Arquivos .gba e .nds</span>
             </div>
             <div class="hero-fact">
-              <strong>Co-op &amp; Link Cable</strong>
-              <span>Salas sincronizadas, batalhas 2v2 e radar em tempo real</span>
+              <strong>Co-op Online</strong>
+              <span>Salas e Link Cable</span>
             </div>
             <div class="hero-fact">
-              <strong>100% Local &amp; Privado</strong>
-              <span>ROMs, saves e patches nunca saem do seu aparelho</span>
+              <strong>Saves Locais</strong>
+              <span>Tudo no seu aparelho</span>
             </div>
           </div>
         </div>
 
-        <aside class="hero-stage-card" aria-label="Especificações técnicas do SouLinker">
+        <aside class="hero-stage-card" aria-label="Resumo dos recursos do SouLinker">
           <div class="stage-bar">
             <span class="stage-status">
               <span class="stage-dot" aria-hidden="true"></span>
-              SOULINKER ENGINE v3.0
+              SOULINKER v3.0
             </span>
-            <span>WASM · WebGL · WebSocket</span>
+            <span>PC · Linux · Android</span>
           </div>
           <div class="stage-body">
             <div class="stage-logo-wrap">
@@ -97,20 +94,20 @@
             </div>
             <dl class="stage-specs">
               <div class="spec-tile">
-                <dt>Formatos locais</dt>
+                <dt>Formatos</dt>
                 <dd>.gba · .nds · .sav</dd>
               </div>
               <div class="spec-tile">
-                <dt>Patcher universal</dt>
-                <dd>.bps &amp; .ips em RAM</dd>
+                <dt>Patches</dt>
+                <dd>.bps e .ips integrados</dd>
               </div>
               <div class="spec-tile">
-                <dt>Shaders GPU</dt>
-                <dd>Bilinear, xBR, HQx, LCD</dd>
+                <dt>Filtros de imagem</dt>
+                <dd>Nítido, xBR, HQx, LCD</dd>
               </div>
               <div class="spec-tile">
-                <dt>Modos Co-op</dt>
-                <dd>SLNET · Link 4P · Solo</dd>
+                <dt>Modos de jogo</dt>
+                <dd>Co-op · Link 4P · Solo</dd>
               </div>
             </dl>
           </div>
@@ -121,49 +118,28 @@
     <section id="recursos" class="portal-section">
       <div class="portal-container">
         <div class="section-header">
-          <p class="section-kicker">ARQUITETURA MODULAR</p>
-          <h2>Tudo o que você precisa para emulação cooperativa limpa e rápida</h2>
-          <p>
-            Projetado para rodar localmente com máxima fidelidade de vídeo, áudio e memória, mantendo controle
-            total sobre seus arquivos e saves.
-          </p>
+          <h2>Recursos</h2>
         </div>
 
         <div class="features-grid">
           <article class="feature-card">
-            <span class="feature-code">01 / CO-OP</span>
-            <h3>Salas Online &amp; SLNET</h3>
-            <p>
-              Crie salas com código fixo, sincronize coordenadas no mapa, regras da run e partidas cooperativas
-              em tempo real com seus amigos.
-            </p>
+            <h3>Salas Online</h3>
+            <p>Entre com um código e jogue com amigos.</p>
           </article>
 
           <article class="feature-card accent-mint">
-            <span class="feature-code">02 / PATCHER</span>
-            <h3>Patcher Universal .BPS / .IPS</h3>
-            <p>
-              Aplique patches da comunidade diretamente sobre a sua ROM em memória sem precisar de programas
-              externos no PC ou celular.
-            </p>
+            <h3>Patches .BPS / .IPS</h3>
+            <p>Aplique traduções e hacks ao abrir a ROM.</p>
           </article>
 
           <article class="feature-card">
-            <span class="feature-code">03 / VÍDEO</span>
-            <h3>Shaders WebGL em GPU</h3>
-            <p>
-              Escolha entre Pixel Puro, Bilinear Afiada, xBR, HQx ou Grade LCD com correção de cor dedicada para
-              telas portáteis.
-            </p>
+            <h3>Filtros de Tela</h3>
+            <p>Pixel Puro, Nítido, xBR, HQx e LCD.</p>
           </article>
 
           <article class="feature-card accent-mint">
-            <span class="feature-code">04 / EXTRATOR</span>
-            <h3>Leitura Automática da ROM</h3>
-            <p>
-              Nomes de áreas, sprites, encontros, lojas e itens do radar são lidos diretamente da sua ROM em
-              memória — tudo automático, sem arquivos extras nem servidores externos.
-            </p>
+            <h3>Radar e Guia</h3>
+            <p>Áreas, encontros, lojas e itens do mapa.</p>
           </article>
         </div>
       </div>
@@ -172,27 +148,20 @@
     <section id="downloads" class="portal-section">
       <div class="portal-container">
         <div class="section-header">
-          <p class="section-kicker">APLICATIVO DESKTOP NATIVO</p>
-          <h2>Baixe o SouLinker para Windows e Linux</h2>
-          <p>
-            Rode em janela nativa 100% offline, com saves gravados direto em pasta local no disco, tela cheia
-            (<code>F11</code>) e suporte automático a controles USB/Bluetooth.
-          </p>
+          <h2>Downloads</h2>
+          <p>Windows e Linux. Funciona offline, com tela cheia (<code>F11</code>) e suporte a controles.</p>
         </div>
 
         <div class="download-spotlight">
           <div class="download-spotlight-copy">
-            <p id="detected-os-hint" class="download-meta-line">Versão 3.0.0 · 64-bit · Electron · 100% Offline</p>
-            <h3>Programa Desktop pronto para jogar no PC</h3>
-            <p>
-              Mesmo núcleo WebAssembly de baixa latência da versão Web, agora empacotado com pasta real de saves
-              (<code>SouLinker/Saves</code>) e conexão imediata com salas Co-op online.
-            </p>
+            <p id="detected-os-hint" class="download-meta-line">Versão 3.0.0 · 64-bit</p>
+            <h3>App para PC</h3>
+            <p>Saves salvos na pasta <code>SouLinker/Saves</code>.</p>
             <div class="download-spotlight-actions">
               <button type="button" id="primary-desktop-download-btn" class="portal-btn portal-btn-primary">
                 Baixar para Windows (.exe)
               </button>
-              <a href="#guia-linux" class="portal-btn portal-btn-secondary">Ver guia Debian &amp; Ubuntu</a>
+              <a href="#guia-linux" class="portal-btn portal-btn-secondary">Guia Debian &amp; Ubuntu</a>
             </div>
           </div>
 
@@ -200,9 +169,9 @@
             <article id="download-card-windows" class="download-os-card">
               <div class="download-os-head">
                 <h4>Windows</h4>
-                <span class="download-os-meta">Windows 10 / 11 · x64</span>
+                <span class="download-os-meta">v3.0.0 · Windows 10 / 11 · x64</span>
               </div>
-              <p>Instalador clássico com atalho no Menu Iniciar ou versão portátil sem instalação.</p>
+              <p>Instalador ou portátil.</p>
               <div class="download-os-actions">
                 <button type="button" class="portal-btn portal-btn-primary" data-download-artifact="win-nsis">
                   Instalador (.exe)
@@ -216,9 +185,9 @@
             <article id="download-card-linux" class="download-os-card">
               <div class="download-os-head">
                 <h4>Linux (Debian &amp; Ubuntu)</h4>
-                <span class="download-os-meta">Debian 11/12 · Ubuntu 20.04+ · x64</span>
+                <span class="download-os-meta">v3.0.0 · Debian 11/12 · Ubuntu 20.04+ · x64</span>
               </div>
-              <p>Pacote nativo <code>.deb</code> integrado ao menu do sistema ou <code>.AppImage</code> universal.</p>
+              <p>Pacote <code>.deb</code> ou <code>.AppImage</code>.</p>
               <div class="download-os-actions">
                 <button type="button" class="portal-btn portal-btn-mint" data-download-artifact="linux-deb">
                   Debian / Ubuntu (.deb)
@@ -234,15 +203,14 @@
         <div id="guia-linux" class="linux-guide">
           <div class="linux-guide-header">
             <div>
-              <p class="section-kicker">GUIA RÁPIDO · DEBIAN &amp; UBUNTU</p>
-              <h3>Como baixar e rodar no Debian e no Ubuntu</h3>
+              <h3>Como instalar no Debian e Ubuntu</h3>
             </div>
             <div class="linux-guide-tabs" role="tablist" aria-label="Formato de instalação no Linux">
               <button type="button" class="guide-tab active" role="tab" aria-selected="true" data-linux-tab="deb">
-                Pacote .deb (Recomendado)
+                .deb (Recomendado)
               </button>
               <button type="button" class="guide-tab" role="tab" aria-selected="false" data-linux-tab="appimage">
-                Executável .AppImage
+                .AppImage
               </button>
             </div>
           </div>
@@ -250,12 +218,11 @@
           <div class="linux-guide-body" data-linux-panel="deb">
             <ol class="guide-steps">
               <li>
-                <strong>1. Baixe o pacote <code>.deb</code></strong>
-                <p>Clique em <strong>Debian / Ubuntu (.deb)</strong> acima para baixar o arquivo <code>SouLinker-3.0.0-linux-x64.deb</code> na sua pasta <code>Downloads</code>.</p>
+                <strong>1. Baixe o arquivo <code>.deb</code></strong>
+                <p>Clique em <strong>Debian / Ubuntu (.deb)</strong> acima.</p>
               </li>
               <li>
-                <strong>2. Instale pelo terminal com o <code>apt</code></strong>
-                <p>O <code>apt</code> instala o SouLinker e resolve automaticamente todas as bibliotecas necessárias do Debian e do Ubuntu:</p>
+                <strong>2. Instale pelo terminal</strong>
                 <div class="code-box">
                   <pre><code id="cmd-debian-deb">cd ~/Downloads
 sudo apt update
@@ -264,8 +231,8 @@ sudo apt install ./SouLinker-3.0.0-linux-x64.deb</code></pre>
                 </div>
               </li>
               <li>
-                <strong>3. Abra o SouLinker</strong>
-                <p>Procure por <strong>SouLinker</strong> no menu de aplicativos do sistema ou execute direto pelo terminal:</p>
+                <strong>3. Abra o app</strong>
+                <p>Busque por <strong>SouLinker</strong> no menu ou rode:</p>
                 <div class="code-box">
                   <pre><code id="cmd-debian-run">soulinker-desktop</code></pre>
                   <button type="button" class="copy-cmd-btn" data-copy-cmd="cmd-debian-run">Copiar</button>
@@ -278,13 +245,12 @@ sudo apt install ./SouLinker-3.0.0-linux-x64.deb</code></pre>
             <ol class="guide-steps">
               <li>
                 <strong>1. Baixe o arquivo <code>.AppImage</code></strong>
-                <p>Clique em <strong>Universal (.AppImage)</strong> acima para baixar <code>SouLinker-3.0.0-linux-x64.AppImage</code>.</p>
+                <p>Clique em <strong>Universal (.AppImage)</strong> acima.</p>
               </li>
               <li>
-                <strong>2. Habilite o suporte FUSE (Ubuntu 22.04 / 24.04 e Debian 12)</strong>
-                <p>Caso o AppImage não abra de primeira no Ubuntu ou Debian recente, instale o <code>libfuse2</code>:</p>
+                <strong>2. Se não abrir, instale o <code>libfuse2</code></strong>
                 <div class="code-box">
-                  <pre><code id="cmd-linux-fuse"># Ubuntu 24.04 ou superior:
+                  <pre><code id="cmd-linux-fuse"># Ubuntu 24.04+:
 sudo apt update && sudo apt install libfuse2t64
 
 # Ubuntu 22.04 ou Debian 12:
@@ -293,8 +259,7 @@ sudo apt update && sudo apt install libfuse2</code></pre>
                 </div>
               </li>
               <li>
-                <strong>3. Dê permissão de execução e rode</strong>
-                <p>Não precisa instalar — basta tornar o arquivo executável e abrir:</p>
+                <strong>3. Permita executar e abra</strong>
                 <div class="code-box">
                   <pre><code id="cmd-linux-appimage">chmod +x ~/Downloads/SouLinker-3.0.0-linux-x64.AppImage
 ~/Downloads/SouLinker-3.0.0-linux-x64.AppImage</code></pre>
@@ -305,7 +270,7 @@ sudo apt update && sudo apt install libfuse2</code></pre>
           </div>
 
           <p class="linux-guide-note">
-            Seus saves locais ficam acessíveis em <code>~/Documentos/SouLinker/Saves</code> (ou pelo menu <strong>Save &rarr; Abrir pasta de saves</strong>) e controles USB/Bluetooth funcionam automaticamente.
+            Saves em <code>~/Documentos/SouLinker/Saves</code>.
           </p>
         </div>
       </div>
@@ -314,84 +279,43 @@ sudo apt update && sudo apt install libfuse2</code></pre>
     <section id="plataformas" class="portal-section">
       <div class="portal-container">
         <div class="section-header">
-          <p class="section-kicker">DOIS PRODUTOS DEDICADOS</p>
-          <h2>Experiência sob medida para Desktop e para Celular Android</h2>
-          <p>
-            O SouLinker é dividido entre o workspace completo para PC e um aplicativo móvel independente pensado
-            para toque e publicação na Google Play Store.
-          </p>
+          <h2>Plataformas</h2>
         </div>
 
         <div class="split-grid">
           <article class="product-card">
             <div>
-              <p class="product-tag">PRODUTO 01 · SITE COMPLETO + PWA</p>
-              <h3>SouLinker Web (PC)</h3>
-              <p>
-                Workspace completo com painéis laterais de encontros, radar ao vivo, estatísticas EV/IV, Cabo
-                Link 2–4P, randomizer binário e mapeamento completo de teclado.
-              </p>
-              <ul class="product-list">
-                <li>Painéis expansíveis de áreas, dupla Co-op, radar e regras</li>
-                <li>Suporte a telas 32-bit e Dual-Screen (vertical e lado a lado)</li>
-                <li>Instalável como PWA com suporte offline para jogo solo</li>
-              </ul>
+              <h3>SouLinker PC</h3>
+              <p>Tela completa com painéis de áreas, radar, equipe, Link 4P e randomizer.</p>
             </div>
             <div class="product-actions">
-              <a href="/play" class="portal-btn portal-btn-primary">Entrar no SouLinker PC</a>
+              <a href="/play" class="portal-btn portal-btn-primary">Abrir no PC</a>
             </div>
           </article>
 
           <article class="product-card product-mobile">
             <div>
-              <p class="product-tag">PRODUTO 02 · APP MOBILE &amp; PLAY STORE</p>
-              <h3>SouLinker Mobile (Android)</h3>
-              <p>
-                Interface ergonômica feita exclusivamente para smartphones, com tela ampliada, controle virtual
-                tátil com feedback háptico e gavetas inferiores para biblioteca e salas.
-              </p>
-              <ul class="product-list">
-                <li>Funciona 100% offline para solo ou conectado ao seu servidor Co-op</li>
-                <li>Carregamento local de ROMs, patches .bps/.ips e backups .sav</li>
-                <li>Empacotado como app Android nativo (Capacitor) pronto para Play Store</li>
-              </ul>
+              <h3>SouLinker Mobile</h3>
+              <p>Controles de toque, offline ou Co-op online, ROMs e saves no celular.</p>
             </div>
             <div class="product-actions">
-              <a href="/mobile" class="portal-btn portal-btn-mint">Testar Interface Mobile</a>
+              <a href="/mobile" class="portal-btn portal-btn-mint">Abrir no Celular</a>
             </div>
           </article>
         </div>
       </div>
     </section>
 
-    <section class="portal-section">
-      <div class="portal-container">
-        <div class="compliance-box">
-          <div>
-            <h3>Software independente e livre de conteúdo protegido</h3>
-            <p>
-              O SouLinker é um emulador genérico de código aberto. Nenhum jogo, ROM, BIOS, sprite proprietário
-              ou patch comercial é hospedado ou distribuído por este site ou pelo aplicativo móvel. O usuário é
-              responsável por fornecer suas próprias cópias legais ou softwares homebrew.
-            </p>
-          </div>
-          <div class="compliance-links">
-            <a href="/privacy.html" class="portal-btn portal-btn-secondary">Privacidade</a>
-            <a href="/legal.html" class="portal-btn portal-btn-secondary">Aviso Legal &amp; Licenças</a>
-          </div>
-        </div>
-      </div>
-    </section>
   </main>
 
   <footer class="portal-footer">
     <div class="portal-container footer-inner">
-      <span>© SouLinker — Emulador Co-op independente. Sem afiliação com fabricantes de consoles.</span>
+      <span>© SouLinker</span>
       <div class="footer-links">
-        <a href="/play">Emulador PC</a>
-        <a href="/mobile">App Mobile</a>
-        <a href="/privacy.html">Política de Privacidade</a>
-        <a href="/legal.html">Licenças Open-Source</a>
+        <a href="/play">PC</a>
+        <a href="/mobile">Celular</a>
+        <a href="/privacy.html">Privacidade</a>
+        <a href="/legal.html">Licenças</a>
       </div>
     </div>
   </footer>
@@ -400,21 +324,17 @@ sudo apt update && sudo apt install libfuse2</code></pre>
     <div class="portal-modal-card">
       <div class="portal-modal-head">
         <div>
-          <p class="section-kicker">BUILD AUTOMATIZADO · ELECTRON</p>
-          <h3 id="desktop-build-modal-title">Gerar instalador Desktop</h3>
+          <p class="section-kicker">DOWNLOAD INDISPONÍVEL NO MOMENTO</p>
+          <h3 id="desktop-build-modal-title">Instalador Desktop</h3>
         </div>
         <button type="button" class="portal-modal-close" data-close-build-modal aria-label="Fechar janela">✕</button>
       </div>
       <p class="portal-modal-text">
-        O arquivo <code id="desktop-build-modal-file">SouLinker-3.0.0-linux-x64.deb</code> ainda não está vinculado a uma URL externa de release.
-        Você pode gerá-lo localmente ou publicar automaticamente pelo GitHub Actions (tag <code>v3.0.0</code>):
+        O arquivo <code id="desktop-build-modal-file">SouLinker-3.0.0-linux-x64.deb</code> ainda está sendo preparado para download.
+        Enquanto isso, você já pode jogar direto pelo navegador sem instalar nada.
       </p>
-      <div class="code-box">
-        <pre><code id="desktop-build-modal-cmd">npm run build:desktop:linux</code></pre>
-        <button type="button" class="copy-cmd-btn" data-copy-cmd="desktop-build-modal-cmd">Copiar</button>
-      </div>
       <div class="portal-modal-actions">
-        <a href="/play" class="portal-btn portal-btn-primary">Abrir Emulador Web Agora</a>
+        <a href="/play" class="portal-btn portal-btn-primary">Jogar no Navegador Agora</a>
         <button type="button" class="portal-btn portal-btn-secondary" data-close-build-modal>Fechar</button>
       </div>
     </div>

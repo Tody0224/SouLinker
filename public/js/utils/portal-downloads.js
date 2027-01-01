@@ -108,12 +108,10 @@ function initBuildModal() {
   });
 
   return {
-    open({ label, fileName, buildCommand }) {
-      if (titleEl) titleEl.textContent = label || 'Gerar instalador Desktop';
+    open({ label, fileName }) {
+      if (titleEl) titleEl.textContent = label || 'Instalador Desktop';
       if (fileEl) fileEl.textContent = fileName || 'SouLinker-3.0.0';
-      if (cmdEl) {
-        cmdEl.textContent = `git clone <seu-repositorio>\ncd soulinker\nnpm install\n${buildCommand || 'npm run build:desktop:linux'}`;
-      }
+      if (cmdEl) cmdEl.textContent = '';
       modal.classList.remove('hidden');
     },
     close,
@@ -141,17 +139,18 @@ async function initPortalDownloads() {
   const winCard = document.getElementById('download-card-windows');
   const linuxCard = document.getElementById('download-card-linux');
 
+  const version = manifest?.version || '3.0.0';
   let primaryPlatform = detectedOs === 'linux' ? 'linux' : 'windows';
   if (detectedOs === 'linux') {
-    if (osHintEl) osHintEl.textContent = 'Detectado: Linux (Debian / Ubuntu / AppImage) · x64';
+    if (osHintEl) osHintEl.textContent = `v${version} · Linux (Debian / Ubuntu) · x64`;
     if (primaryBtn) primaryBtn.textContent = 'Baixar para Linux (.deb)';
     linuxCard?.classList.add('is-recommended');
   } else if (detectedOs === 'windows') {
-    if (osHintEl) osHintEl.textContent = 'Detectado: Windows 64-bit · Instalador .exe';
+    if (osHintEl) osHintEl.textContent = `v${version} · Windows 10 / 11 · x64`;
     if (primaryBtn) primaryBtn.textContent = 'Baixar para Windows (.exe)';
     winCard?.classList.add('is-recommended');
   } else {
-    if (osHintEl) osHintEl.textContent = 'Disponível para Windows 64-bit e Linux (Debian, Ubuntu e AppImage)';
+    if (osHintEl) osHintEl.textContent = `v${version} · Windows e Linux · x64`;
     if (primaryBtn) primaryBtn.textContent = 'Baixar para Windows (.exe)';
     winCard?.classList.add('is-recommended');
   }
