@@ -337,8 +337,8 @@ class SoulLinkApp {
     this.gen5Monitor = new Gen5MemoryMonitor(this.ndsBridge, 'bw');
 
     this.socket = new SoulLinkSocketClient({
-      onConnectionChange: (ok) => {
-        this.updateConnBadge(ok);
+      onConnectionChange: (ok, state) => {
+        this.updateConnBadge(ok, state);
         if (ok) {
           this.requestMyRooms();
         }
@@ -825,9 +825,138 @@ class SoulLinkApp {
     if (!api) return;
 
     const openSavesBtn = document.getElementById('desktop-open-saves-btn');
+    const serverMenuBtn = document.getElementById('desktop-server-btn');
+    const checkUpdateBtn = document.getElementById('desktop-check-update-btn');
     const fullscreenBtn = document.getElementById('desktop-fullscreen-btn');
+    const serverBar = document.getElementById('desktop-server-bar');
+    const serverInput = document.getElementById('desktop-server-url-input');
+    const serverSaveBtn = document.getElementById('desktop-server-save-btn');
+
     openSavesBtn?.classList.remove('hidden');
+    serverMenuBtn?.classList.remove('hidden');
+    checkUpdateBtn?.classList.remove('hidden');
     fullscreenBtn?.classList.remove('hidden');
+    serverBar?.classList.remove('hidden');
+
+    const focusServerConfig = () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      document.getElementById('lobby-modal')?.classList.remove('hidden');
+      serverBar?.classList.remove('hidden');
+      setTimeout(() => serverInput?.focus(), 60);
+    };
+
+    const applySavedServerUrl = (rawUrl) => {
+      const clean = String(rawUrl || '').trim();
+      if (serverInput) serverInput.value = clean;
+      try {
+        if (clean) {
+          localStorage.setItem('soulinker_coop_server_url', clean);
+        } else {
+          localStorage.removeItem('soulinker_coop_server_url');
+        }
+      } catch {}
+      this.socket?.setServerUrl?.(clean);
+      this._refreshDesktopServerStatus();
+    };
+
+    // Carrega o endereço salvo no app Desktop e tenta conectar ao servidor Co-op remoto.
+    if (typeof api.getServerUrl === 'function') {
+      api
+        .getServerUrl()
+        .then((savedUrl) => {
+          const fallback = (() => {
+            try { return localStorage.getItem('soulinker_coop_server_url') || ''; } catch { return ''; }
+          })();
+          const resolved = String(savedUrl || fallback || '').trim();
+          if (resolved) {
+            applySavedServerUrl(resolved);
+          } else {
+            this._refreshDesktopServerStatus();
+          }
+        })
+        .catch(() => this._refreshDesktopServerStatus());
+    }
+
+    const submitServerConfig = async () => {
+      const raw = String(serverInput?.value || '').trim();
+      this.setLobbyError('');
+      try {
+        const res = typeof api.setServerUrl === 'function' ? await api.setServerUrl(raw) : { ok: true, url: raw };
+        if (!res?.ok) {
+          this.setLobbyError(res?.error || 'Endereço de servidor inválido.');
+          return;
+        }
+        applySavedServerUrl(res.url || '');
+        if (res.url) {
+          this.showToast('Conectando ao servidor Co-op...', 'info');
+        } else {
+          this.showToast('Servidor Co-op removido.', 'info');
+        }
+      } catch {
+        this.setLobbyError('Não foi possível salvar o endereço do servidor.');
+      }
+    };
+
+    serverSaveBtn?.addEventListener('click', submitServerConfig);
+    serverInput?.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitServerConfig();
+      }
+    });
+
+    serverMenuBtn?.addEventListener('click', focusServerConfig);
+    api.onServerConfigRequested?.(focusServerConfig);
+
+    checkUpdateBtn?.addEventListener('click', () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      api.checkForUpdates?.().catch?.(() => {});
+    });
+
+    // Banner discreto de atualização automática
+    const updateBanner = document.getElementById('desktop-update-banner');
+    const updateText = document.getElementById('desktop-update-text');
+    const updateActionBtn = document.getElementById('desktop-update-action-btn');
+    const updateDismissBtn = document.getElementById('desktop-update-dismiss-btn');
+    let pendingManualUpdateUrl = '';
+    let pendingCanInstall = false;
+
+    updateDismissBtn?.addEventListener('click', () => {
+      updateBanner?.classList.add('hidden');
+    });
+
+    updateActionBtn?.addEventListener('click', () => {
+      if (pendingCanInstall) {
+        api.installUpdate?.().catch?.(() => {});
+      } else if (pendingManualUpdateUrl) {
+        api.openExternal?.(pendingManualUpdateUrl).catch?.(() => {});
+      }
+    });
+
+    api.onUpdateStatus?.((payload) => {
+      if (!updateBanner || !updateText || !updateActionBtn || !payload) return;
+      if (payload.status === 'downloading') {
+        pendingCanInstall = false;
+        pendingManualUpdateUrl = '';
+        updateText.textContent = `Baixando atualização (${payload.percent || 0}%)...`;
+        updateActionBtn.classList.add('hidden');
+        updateBanner.classList.remove('hidden');
+      } else if (payload.status === 'downloaded') {
+        pendingCanInstall = true;
+        pendingManualUpdateUrl = '';
+        updateText.textContent = `Atualização ${payload.version ? `v${payload.version} ` : ''}pronta.`;
+        updateActionBtn.textContent = 'Reiniciar e atualizar';
+        updateActionBtn.classList.remove('hidden');
+        updateBanner.classList.remove('hidden');
+      } else if (payload.status === 'manual-available') {
+        pendingCanInstall = false;
+        pendingManualUpdateUrl = payload.url || '';
+        updateText.textContent = `Nova versão v${payload.version} disponível.`;
+        updateActionBtn.textContent = 'Baixar';
+        updateActionBtn.classList.remove('hidden');
+        updateBanner.classList.remove('hidden');
+      }
+    });
 
     openSavesBtn?.addEventListener('click', async () => {
       document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
@@ -856,6 +985,22 @@ class SoulLinkApp {
     this._desktopSaveSyncTimer = setInterval(() => {
       this._syncCurrentSaveToDesktopFolder({ silent: true });
     }, 15000);
+  }
+
+  _refreshDesktopServerStatus(connState) {
+    const statusEl = document.getElementById('desktop-server-status');
+    if (!statusEl) return;
+    const state = connState || this.socket?.connectionState || 'offline';
+    if (this.socket?.connected || state === 'online') {
+      statusEl.textContent = 'Conectado';
+      statusEl.className = 'desktop-server-status is-online';
+    } else if (state === 'unconfigured') {
+      statusEl.textContent = 'Não configurado';
+      statusEl.className = 'desktop-server-status is-offline';
+    } else {
+      statusEl.textContent = 'Sem conexão';
+      statusEl.className = 'desktop-server-status is-offline';
+    }
   }
 
   async _syncCurrentSaveToDesktopFolder({ silent = true } = {}) {
@@ -2209,7 +2354,17 @@ class SoulLinkApp {
       this._pendingAuditJoinMode = 'create';
       const createPwEl = document.getElementById('create-room-password');
       if (createPwEl) createPwEl.value = '';
-      this.socket.send(createPayload);
+      if (!this.socket.send(createPayload)) {
+        this.pendingLobbySubmit = false;
+        this._pendingAuditJoinMode = '';
+        if (!this.socket.isConfigured()) {
+          this.setLobbyError('Configure o endereço do servidor Co-op acima para criar salas.');
+          document.getElementById('desktop-server-bar')?.classList.remove('hidden');
+          document.getElementById('desktop-server-url-input')?.focus();
+        } else {
+          this.setLobbyError('Sem conexão com o servidor. Confira o endereço e tente novamente.');
+        }
+      }
     });
 
     // 2. ENTRAR EM SALA (somente nome, código fixo e senha)
@@ -2234,14 +2389,24 @@ class SoulLinkApp {
       this.lastRoomJoinPassword = password;
       this.pendingLobbySubmit = true;
       this._pendingAuditJoinMode = 'join';
-      this.socket.send({
+      if (!this.socket.send({
         type: 'JOIN_ROOM',
         mode: 'join',
         playerId: this.playerId,
         playerName,
         roomId: rawRoomId,
         password
-      });
+      })) {
+        this.pendingLobbySubmit = false;
+        this._pendingAuditJoinMode = '';
+        if (!this.socket.isConfigured()) {
+          this.setLobbyError('Configure o endereço do servidor Co-op acima para entrar em salas.');
+          document.getElementById('desktop-server-bar')?.classList.remove('hidden');
+          document.getElementById('desktop-server-url-input')?.focus();
+        } else {
+          this.setLobbyError('Sem conexão com o servidor. Confira o endereço e tente novamente.');
+        }
+      }
     });
 
     // 3. EDITAR SALA (console/código/cartucho fixos; host edita senha, regras e randomizer)
@@ -2725,12 +2890,20 @@ class SoulLinkApp {
     this.renderRightPanel();
   }
 
-  updateConnBadge(ok) {
+  updateConnBadge(ok, state) {
     const el = document.getElementById('conn-status');
-    if (!el) return;
-    el.className = `conn-indicator ${ok ? 'conn-online' : 'conn-offline'}`;
-    const label = el.querySelector('.conn-label');
-    if (label) label.textContent = ok ? 'Online' : 'Reconectando...';
+    if (el) {
+      el.className = `conn-indicator ${ok ? 'conn-online' : 'conn-offline'}`;
+      const label = el.querySelector('.conn-label');
+      if (label) {
+        label.textContent = ok
+          ? 'Online'
+          : state === 'unconfigured'
+            ? 'Sem servidor'
+            : 'Reconectando...';
+      }
+    }
+    this._refreshDesktopServerStatus?.(ok ? 'online' : state);
   }
 
   syncPartyIfChanged(party) {

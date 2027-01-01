@@ -135,3 +135,89 @@ export function createLocalStaticServer(wwwDir) {
     });
   });
 }
+
+export const DEFAULT_GITHUB_OWNER = 'Tody0224';
+export const DEFAULT_GITHUB_REPO = 'SouLinker';
+
+/**
+ * Validates and normalizes a remote Co-op server URL entered by the user.
+ * Accepts http(s):// and ws(s):// origins; bare hosts default to https://
+ * (or http:// for localhost/LAN IP addresses). Returns '' for invalid input.
+ */
+export function normalizeCoopServerUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+
+  let candidate = trimmed;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
+    const isLocalHost = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)(:\d+)?(\/|$)/i.test(candidate);
+    candidate = `${isLocalHost ? 'http' : 'https'}://${candidate}`;
+  }
+
+  let parsed;
+  try {
+    parsed = new URL(candidate);
+  } catch {
+    return '';
+  }
+
+  if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) {
+    return '';
+  }
+
+  const cleanPath = parsed.pathname.replace(/\/+$/, '');
+  return `${parsed.protocol}//${parsed.host}${cleanPath}`;
+}
+
+/**
+ * Converts a normalized server URL into a WebSocket URL (ws:// or wss://).
+ * Falls back to the provided origin/protocol when serverUrl is empty.
+ */
+export function buildWebSocketUrlFromServer(serverUrl, fallbackOrigin = '', fallbackProtocol = 'http:') {
+  const normalized = normalizeCoopServerUrl(serverUrl);
+  if (normalized) {
+    if (normalized.startsWith('https://')) return `wss://${normalized.slice('https://'.length)}`;
+    if (normalized.startsWith('http://')) return `ws://${normalized.slice('http://'.length)}`;
+    return normalized;
+  }
+  const cleanOrigin = String(fallbackOrigin || '').trim().replace(/^https?:\/\//i, '').replace(/\/+$/, '');
+  if (!cleanOrigin) return '';
+  const wsProto = fallbackProtocol === 'https:' ? 'wss:' : 'ws:';
+  return `${wsProto}//${cleanOrigin}`;
+}
+
+/**
+ * Compares two semantic version strings (e.g. "v3.1.0" vs "3.0.0").
+ * Returns 1 if a > b, -1 if a < b, 0 if equal.
+ */
+export function compareSemver(a, b) {
+  const parse = (value) =>
+    String(value || '')
+      .trim()
+      .replace(/^v/i, '')
+      .split('-')[0]
+      .split('.')
+      .map((part) => Number.parseInt(part, 10) || 0);
+
+  const pa = parse(a);
+  const pb = parse(b);
+  const len = Math.max(pa.length, pb.length, 3);
+  for (let i = 0; i < len; i += 1) {
+    const va = pa[i] || 0;
+    const vb = pb[i] || 0;
+    if (va > vb) return 1;
+    if (va < vb) return -1;
+  }
+  return 0;
+}
+
+/**
+ * Returns true when electron-updater can replace the running app binary in place.
+ * Windows NSIS installers and Linux AppImages support in-place updates; .deb packages open Releases.
+ */
+export function isSelfUpdatablePlatform(platform, env = {}) {
+  if (platform === 'win32') return true;
+  if (platform === 'linux') return Boolean(env && env.APPIMAGE);
+  return false;
+}
+

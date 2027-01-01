@@ -1,10 +1,17 @@
-const { app, BrowserWindow, ipcMain, Menu, shell } = require('electron');
+const { app, BrowserWindow, dialog, ipcMain, Menu, shell } = require('electron');
 const fs = require('node:fs');
+const https = require('node:https');
 const path = require('node:path');
 
 let mainWindow = null;
 let localServer = null;
 let desktopCore = null;
+let autoUpdaterInstance = null;
+let updateCheckInFlight = false;
+let updateReadyVersion = '';
+
+const RELEASES_LATEST_URL = 'https://github.com/Tody0224/SouLinker/releases/latest';
+const RELEASES_API_URL = 'https://api.github.com/repos/Tody0224/SouLinker/releases/latest';
 
 function getSettingsPath() {
   return path.join(app.getPath('userData'), 'desktop-settings.json');
@@ -28,6 +35,12 @@ function saveSettings(patch) {
   } catch {}
 }
 
+function getCoopServerUrl() {
+  const settings = loadSettings();
+  const raw = typeof settings.coopServerUrl === 'string' ? settings.coopServerUrl : '';
+  return desktopCore?.normalizeCoopServerUrl ? desktopCore.normalizeCoopServerUrl(raw) : raw.trim();
+}
+
 function getSavesDir() {
   const settings = loadSettings();
   if (settings.savesDir && typeof settings.savesDir === 'string') {
@@ -43,6 +56,192 @@ function getSavesDir() {
   return savesDir;
 }
 
+function sendToRenderer(channel, payload) {
+  if (!mainWindow || mainWindow.isDestroyed()) return;
+  try {
+    mainWindow.webContents.send(channel, payload);
+  } catch {}
+}
+
+function emitUpdateStatus(payload) {
+  sendToRenderer('desktop:update-status', payload);
+}
+
+function fetchLatestReleaseJson() {
+  return new Promise((resolve, reject) => {
+    const req = https.get(
+      RELEASES_API_URL,
+      { headers: { 'User-Agent': `SouLinker-Desktop/${app.getVersion()}`, Accept: 'application/vnd.github+json' } },
+      (res) => {
+        if (res.statusCode !== 200) {
+          res.resume();
+          reject(new Error(`HTTP ${res.statusCode}`));
+          return;
+        }
+        let body = '';
+        res.on('data', (chunk) => {
+          body += chunk;
+        });
+        res.on('end', () => {
+          try {
+            resolve(JSON.parse(body));
+          } catch (err) {
+            reject(err);
+          }
+        });
+      }
+    );
+    req.setTimeout(8000, () => req.destroy(new Error('timeout')));
+    req.on('error', reject);
+  });
+}
+
+function initAutoUpdater() {
+  if (!app.isPackaged || !desktopCore) return;
+  if (!desktopCore.isSelfUpdatablePlatform(process.platform, process.env)) return;
+  if (autoUpdaterInstance) return;
+
+  try {
+    const { autoUpdater } = require('electron-updater');
+    autoUpdater.autoDownload = true;
+    autoUpdater.autoInstallOnAppQuit = true;
+    autoUpdater.allowPrerelease = false;
+
+    autoUpdater.on('checking-for-update', () => {
+      emitUpdateStatus({ status: 'checking' });
+    });
+
+    autoUpdater.on('update-available', (info) => {
+      emitUpdateStatus({ status: 'available', version: info?.version || '' });
+    });
+
+    autoUpdater.on('update-not-available', () => {
+      emitUpdateStatus({ status: 'up-to-date', version: app.getVersion() });
+    });
+
+    autoUpdater.on('download-progress', (progress) => {
+      const percent = Math.max(0, Math.min(100, Math.round(progress?.percent || 0)));
+      emitUpdateStatus({ status: 'downloading', percent });
+    });
+
+    autoUpdater.on('update-downloaded', (info) => {
+      updateReadyVersion = info?.version || '';
+      emitUpdateStatus({ status: 'downloaded', version: updateReadyVersion, canInstall: true });
+      if (mainWindow && !mainWindow.isDestroyed()) {
+        dialog
+          .showMessageBox(mainWindow, {
+            type: 'info',
+            title: 'Atualização pronta',
+            message: `A versão ${updateReadyVersion || 'nova'} do SouLinker foi baixada.`,
+            detail: 'Reinicie agora para instalar a atualização.',
+            buttons: ['Reiniciar e atualizar', 'Depois'],
+            defaultId: 0,
+            cancelId: 1,
+          })
+          .then(({ response }) => {
+            if (response === 0) {
+              autoUpdater.quitAndInstall(false, true);
+            }
+          })
+          .catch(() => {});
+      }
+    });
+
+    autoUpdater.on('error', (err) => {
+      emitUpdateStatus({ status: 'error', message: err?.message || 'Erro ao verificar atualização.' });
+    });
+
+    autoUpdaterInstance = autoUpdater;
+  } catch {
+    autoUpdaterInstance = null;
+  }
+}
+
+async function checkForUpdates({ manual = false } = {}) {
+  if (updateCheckInFlight) return { ok: false, busy: true };
+  if (!app.isPackaged) {
+    if (manual && mainWindow && !mainWindow.isDestroyed()) {
+      dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'Atualizações',
+        message: 'Verificação disponível apenas na versão instalada.',
+      }).catch(() => {});
+    }
+    return { ok: false, dev: true };
+  }
+
+  updateCheckInFlight = true;
+  try {
+    if (desktopCore?.isSelfUpdatablePlatform(process.platform, process.env)) {
+      initAutoUpdater();
+      if (!autoUpdaterInstance) {
+        return { ok: false, error: 'Updater indisponível' };
+      }
+      const result = await autoUpdaterInstance.checkForUpdates();
+      const latestVersion = result?.updateInfo?.version || '';
+      if (manual && latestVersion && desktopCore.compareSemver(latestVersion, app.getVersion()) <= 0) {
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          dialog.showMessageBox(mainWindow, {
+            type: 'info',
+            title: 'SouLinker atualizado',
+            message: `Você já está na versão mais recente (v${app.getVersion()}).`,
+          }).catch(() => {});
+        }
+      }
+      return { ok: true, mode: 'auto', version: latestVersion };
+    }
+
+    // Linux .deb fallback: check latest release metadata and offer direct download page.
+    emitUpdateStatus({ status: 'checking' });
+    const release = await fetchLatestReleaseJson();
+    const latestTag = String(release?.tag_name || '').replace(/^v/i, '');
+    const releaseUrl = /^https:\/\/github\.com\//i.test(String(release?.html_url || ''))
+      ? release.html_url
+      : RELEASES_LATEST_URL;
+
+    if (latestTag && desktopCore?.compareSemver(latestTag, app.getVersion()) > 0) {
+      emitUpdateStatus({ status: 'manual-available', version: latestTag, url: releaseUrl, canInstall: false });
+      if (manual && mainWindow && !mainWindow.isDestroyed()) {
+        const { response } = await dialog.showMessageBox(mainWindow, {
+          type: 'info',
+          title: 'Nova versão disponível',
+          message: `SouLinker v${latestTag} está disponível.`,
+          detail: 'Baixe o pacote mais recente para atualizar.',
+          buttons: ['Abrir download', 'Depois'],
+          defaultId: 0,
+          cancelId: 1,
+        });
+        if (response === 0) {
+          shell.openExternal(releaseUrl);
+        }
+      }
+      return { ok: true, mode: 'manual', available: true, version: latestTag, url: releaseUrl };
+    }
+
+    emitUpdateStatus({ status: 'up-to-date', version: app.getVersion() });
+    if (manual && mainWindow && !mainWindow.isDestroyed()) {
+      dialog.showMessageBox(mainWindow, {
+        type: 'info',
+        title: 'SouLinker atualizado',
+        message: `Você já está na versão mais recente (v${app.getVersion()}).`,
+      }).catch(() => {});
+    }
+    return { ok: true, mode: 'manual', available: false, version: app.getVersion() };
+  } catch (err) {
+    emitUpdateStatus({ status: 'error', message: err?.message || 'Sem conexão com atualizações.' });
+    if (manual && mainWindow && !mainWindow.isDestroyed()) {
+      dialog.showMessageBox(mainWindow, {
+        type: 'warning',
+        title: 'Atualizações',
+        message: 'Não foi possível verificar atualizações agora.',
+      }).catch(() => {});
+    }
+    return { ok: false, error: err?.message || 'Update check failed' };
+  } finally {
+    updateCheckInFlight = false;
+  }
+}
+
 function buildAppMenu(win) {
   const template = [
     {
@@ -55,6 +254,15 @@ function buildAppMenu(win) {
         },
         { type: 'separator' },
         { label: 'Sair', role: 'quit' },
+      ],
+    },
+    {
+      label: 'Co-op',
+      submenu: [
+        {
+          label: 'Configurar servidor',
+          click: () => sendToRenderer('desktop:open-server-config', {}),
+        },
       ],
     },
     {
@@ -76,6 +284,11 @@ function buildAppMenu(win) {
     {
       label: 'Ajuda',
       submenu: [
+        {
+          label: 'Verificar atualizações',
+          click: () => checkForUpdates({ manual: true }),
+        },
+        { type: 'separator' },
         {
           label: 'Política de Privacidade',
           click: () => {
@@ -104,7 +317,44 @@ function registerIpcHandlers() {
     platform: process.platform,
     arch: process.arch,
     savesDir: getSavesDir(),
+    coopServerUrl: getCoopServerUrl(),
+    canAutoUpdate: Boolean(desktopCore?.isSelfUpdatablePlatform(process.platform, process.env)),
   }));
+
+  ipcMain.handle('desktop:get-server-url', () => getCoopServerUrl());
+
+  ipcMain.handle('desktop:set-server-url', (_event, { url } = {}) => {
+    const raw = String(url || '').trim();
+    if (!raw) {
+      saveSettings({ coopServerUrl: '' });
+      return { ok: true, url: '' };
+    }
+    const normalized = desktopCore?.normalizeCoopServerUrl
+      ? desktopCore.normalizeCoopServerUrl(raw)
+      : '';
+    if (!normalized) {
+      return { ok: false, error: 'Endereço inválido. Use https://seu-servidor.com ou http://IP:porta.' };
+    }
+    saveSettings({ coopServerUrl: normalized });
+    return { ok: true, url: normalized };
+  });
+
+  ipcMain.handle('desktop:check-for-updates', () => checkForUpdates({ manual: true }));
+
+  ipcMain.handle('desktop:install-update', () => {
+    if (autoUpdaterInstance && updateReadyVersion) {
+      autoUpdaterInstance.quitAndInstall(false, true);
+      return { ok: true };
+    }
+    return { ok: false };
+  });
+
+  ipcMain.handle('desktop:open-external', (_event, { url } = {}) => {
+    const target = String(url || '').trim();
+    if (!/^https?:\/\//i.test(target)) return { ok: false };
+    shell.openExternal(target);
+    return { ok: true };
+  });
 
   ipcMain.handle('desktop:open-saves-folder', async () => {
     const dir = getSavesDir();
@@ -166,7 +416,7 @@ async function createMainWindow() {
     minHeight: 620,
     backgroundColor: '#080a0e',
     title: 'SouLinker Desktop',
-    icon: path.join(wwwDir, 'pwa-512x512.png'),
+    icon: path.join(wwwDir, 'assets', 'soulinker-icon.png'),
     autoHideMenuBar: true,
     webPreferences: {
       preload: path.join(__dirname, 'preload.js'),
@@ -205,6 +455,12 @@ async function createMainWindow() {
   });
 
   await mainWindow.loadURL(localServer.url);
+
+  if (app.isPackaged) {
+    setTimeout(() => {
+      checkForUpdates({ manual: false }).catch(() => {});
+    }, 3500);
+  }
 }
 
 app.whenReady().then(async () => {

@@ -598,7 +598,19 @@ const server = http.createServer((req, res) => {
     relativePath = 'index.html';
   } else if (pathname === '/play' || pathname === '/play/') {
     relativePath = 'play.html';
-  } else if (pathname === '/mobile' || pathname === '/mobile/') {
+  } else if (pathname === '/mobile' || pathname === '/mobile/' || pathname === '/mobile/index.html') {
+    const ua = String(req.headers['user-agent'] || '');
+    const chMobile = String(req.headers['sec-ch-ua-mobile'] || '');
+    const isMobileUa = /android|iphone|ipad|ipod|mobile|blackberry|iemobile|opera mini/i.test(ua);
+    const isDesktopBrowser = chMobile === '?0' || (/mozilla\//i.test(ua) && !isMobileUa && chMobile !== '?1');
+    if (isDesktopBrowser) {
+      res.writeHead(302, {
+        Location: '/play',
+        'Cache-Control': 'no-store'
+      });
+      res.end();
+      return;
+    }
     relativePath = 'mobile/index.html';
   } else if (pathname === '/privacy' || pathname === '/privacy/') {
     relativePath = 'privacy.html';

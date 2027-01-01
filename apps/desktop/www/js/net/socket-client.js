@@ -1,10 +1,93 @@
+export function normalizeSocketServerUrl(raw) {
+  const trimmed = String(raw || '').trim();
+  if (!trimmed) return '';
+  let candidate = trimmed;
+  if (!/^[a-z][a-z0-9+.-]*:\/\//i.test(candidate)) {
+    const isLocalHost = /^(localhost|127\.\d+\.\d+\.\d+|10\.\d+\.\d+\.\d+|192\.168\.\d+\.\d+)(:\d+)?(\/|$)/i.test(candidate);
+    candidate = `${isLocalHost ? 'http' : 'https'}://${candidate}`;
+  }
+  try {
+    const parsed = new URL(candidate);
+    if (!['http:', 'https:', 'ws:', 'wss:'].includes(parsed.protocol)) return '';
+    const cleanPath = parsed.pathname.replace(/\/+$/, '');
+    const wsProto = parsed.protocol === 'https:' || parsed.protocol === 'wss:' ? 'wss:' : 'ws:';
+    return `${wsProto}//${parsed.host}${cleanPath}`;
+  } catch {
+    return '';
+  }
+}
+
 export class SoulLinkSocketClient {
-  constructor(handlers) {
+  constructor(handlers = {}, options = {}) {
     this.handlers = handlers;
     this.ws = null;
     this.connected = false;
+    this.connectionState = 'offline';
     this.lastJoinPayload = null;
     this._reconnectTimer = null;
+    this._manualClose = false;
+    this.explicitServerUrl = typeof options.serverUrl === 'string' ? options.serverUrl.trim() : '';
+    this.getServerUrl = typeof options.getServerUrl === 'function' ? options.getServerUrl : null;
+    this.isDesktop =
+      typeof options.isDesktop === 'boolean'
+        ? options.isDesktop
+        : Boolean(typeof window !== 'undefined' && window.soulinkerDesktop);
+  }
+
+  _readStoredServerUrl() {
+    if (this.explicitServerUrl) return this.explicitServerUrl;
+    if (this.getServerUrl) {
+      const fromFn = String(this.getServerUrl() || '').trim();
+      if (fromFn) return fromFn;
+    }
+    try {
+      if (typeof localStorage !== 'undefined') {
+        return String(localStorage.getItem('soulinker_coop_server_url') || '').trim();
+      }
+    } catch {}
+    return '';
+  }
+
+  resolveWebSocketUrl() {
+    const customRaw = this._readStoredServerUrl();
+    if (customRaw) {
+      return normalizeSocketServerUrl(customRaw);
+    }
+    if (this.isDesktop) {
+      return '';
+    }
+    if (typeof window === 'undefined' || !window.location?.host) {
+      return '';
+    }
+    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+    return `${protocol}//${window.location.host}`;
+  }
+
+  isConfigured() {
+    return Boolean(this.resolveWebSocketUrl());
+  }
+
+  setServerUrl(rawUrl) {
+    this.explicitServerUrl = String(rawUrl || '').trim();
+    this.disconnect();
+    this.connect();
+  }
+
+  disconnect() {
+    this._manualClose = true;
+    if (this._reconnectTimer) {
+      clearTimeout(this._reconnectTimer);
+      this._reconnectTimer = null;
+    }
+    if (this.ws) {
+      try {
+        this.ws.onclose = null;
+        this.ws.onerror = null;
+        this.ws.close();
+      } catch {}
+      this.ws = null;
+    }
+    this.connected = false;
   }
 
   connect() {
@@ -15,15 +98,38 @@ export class SoulLinkSocketClient {
     if (this.ws && (this.ws.readyState === WebSocket.CONNECTING || this.ws.readyState === WebSocket.OPEN)) {
       return;
     }
-    const protocol = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
-    const url = `${protocol}//${window.location.host}`;
-    this.ws = new WebSocket(url);
+
+    const url = this.resolveWebSocketUrl();
+    if (!url) {
+      this.connected = false;
+      this.connectionState = 'unconfigured';
+      if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(false, 'unconfigured');
+      return;
+    }
+
+    this._manualClose = false;
+    this.connectionState = 'connecting';
+    try {
+      this.ws = new WebSocket(url);
+    } catch {
+      this.connected = false;
+      this.connectionState = 'offline';
+      if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(false, 'offline');
+      return;
+    }
 
     this.ws.onopen = () => {
       this.connected = true;
-      if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(true);
+      this.connectionState = 'online';
+      if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(true, 'online');
       if (this.lastJoinPayload) {
         this.send(this.lastJoinPayload);
+      }
+    };
+
+    this.ws.onerror = () => {
+      if (this.connectionState !== 'online') {
+        this.connectionState = 'offline';
       }
     };
 
@@ -125,8 +231,11 @@ export class SoulLinkSocketClient {
 
     this.ws.onclose = () => {
       this.connected = false;
-      if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(false);
-      if (!this._reconnectTimer) {
+      if (this._manualClose) return;
+      const nextState = this.isConfigured() ? 'offline' : 'unconfigured';
+      this.connectionState = nextState;
+      if (this.handlers.onConnectionChange) this.handlers.onConnectionChange(false, nextState);
+      if (nextState === 'offline' && !this._reconnectTimer) {
         this._reconnectTimer = setTimeout(() => {
           this._reconnectTimer = null;
           this.connect();
@@ -148,6 +257,8 @@ export class SoulLinkSocketClient {
     }
     if (this.ws && this.ws.readyState === WebSocket.OPEN) {
       this.ws.send(JSON.stringify(payload));
+      return true;
     }
+    return false;
   }
 }

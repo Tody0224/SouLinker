@@ -19,12 +19,17 @@ jobs:
         include:
           - os: windows-latest
             script: build:win
-            artifact_glob: apps/desktop/dist/*.exe
+            artifact_glob: |
+              apps/desktop/dist/*.exe
+              apps/desktop/dist/latest*.yml
+              apps/desktop/dist/*.blockmap
           - os: ubuntu-latest
             script: build:linux
             artifact_glob: |
               apps/desktop/dist/*.AppImage
               apps/desktop/dist/*.deb
+              apps/desktop/dist/latest*.yml
+              apps/desktop/dist/*.blockmap
 
     steps:
       - name: Checkout repository

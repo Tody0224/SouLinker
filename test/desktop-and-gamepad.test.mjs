@@ -9,6 +9,10 @@ import {
   readSaveFile,
   listSaveFiles,
   createLocalStaticServer,
+  normalizeCoopServerUrl,
+  buildWebSocketUrlFromServer,
+  compareSemver,
+  isSelfUpdatablePlatform,
 } from '../apps/desktop/lib/desktop-core.mjs';
 import {
   DEFAULT_GAMEPAD_MAP,
@@ -20,6 +24,10 @@ import {
   detectPlayTarget,
   buildArtifactDownloadUrl,
 } from '../public/js/utils/portal-downloads.js';
+import {
+  normalizeSocketServerUrl,
+  SoulLinkSocketClient,
+} from '../public/js/net/socket-client.js';
 
 const ROOT = path.resolve(process.cwd());
 
@@ -192,3 +200,122 @@ test('Portal index.html includes Windows/Linux Downloads and Debian/Ubuntu guide
     assert.doesNotMatch(content, forbidden, `Clean-room violation in ${filePath}`);
   }
 });
+
+test('Portal header nav uses Download tab consistently on index, privacy and legal pages', () => {
+  for (const rel of ['index.html', 'privacy.html', 'legal.html']) {
+    const html = fs.readFileSync(path.join(ROOT, 'public', rel), 'utf8');
+    assert.match(html, /<a href="(?:\/)?#downloads">Download<\/a>/);
+    assert.doesNotMatch(html, /<a href="(?:\/)?#plataformas">Plataformas<\/a>/);
+  }
+});
+
+test('Desktop Co-op server URL normalization and WebSocket conversion work safely', () => {
+  assert.equal(normalizeCoopServerUrl(''), '');
+  assert.equal(normalizeCoopServerUrl('soulinker.koyeb.app/'), 'https://soulinker.koyeb.app');
+  assert.equal(normalizeCoopServerUrl('localhost:3000'), 'http://localhost:3000');
+  assert.equal(normalizeCoopServerUrl('192.168.0.15:3000/'), 'http://192.168.0.15:3000');
+  assert.equal(normalizeCoopServerUrl('wss://coop.example.com/ws/'), 'wss://coop.example.com/ws');
+  assert.equal(normalizeCoopServerUrl('javascript:alert(1)'), '');
+  assert.equal(normalizeCoopServerUrl('ftp://invalid.host'), '');
+
+  assert.equal(
+    buildWebSocketUrlFromServer('https://soulinker.koyeb.app/', '127.0.0.1:41234', 'http:'),
+    'wss://soulinker.koyeb.app',
+  );
+  assert.equal(
+    buildWebSocketUrlFromServer('http://192.168.0.10:3000', '127.0.0.1:41234', 'http:'),
+    'ws://192.168.0.10:3000',
+  );
+  assert.equal(
+    buildWebSocketUrlFromServer('', 'soulinker.example.com', 'https:'),
+    'wss://soulinker.example.com',
+  );
+
+  assert.equal(normalizeSocketServerUrl('soulinker.koyeb.app'), 'wss://soulinker.koyeb.app');
+  assert.equal(normalizeSocketServerUrl('file:///etc/passwd'), '');
+});
+
+test('SoulLinkSocketClient skips reconnect loop when unconfigured in desktop mode and returns false on send', () => {
+  let reportedState = null;
+  let reportedConnected = null;
+  const client = new SoulLinkSocketClient(
+    {
+      onConnectionChange: (ok, state) => {
+        reportedConnected = ok;
+        reportedState = state;
+      },
+    },
+    { isDesktop: true, serverUrl: '' },
+  );
+
+  assert.equal(client.isConfigured(), false);
+  client.connect();
+  assert.equal(reportedConnected, false);
+  assert.equal(reportedState, 'unconfigured');
+  assert.equal(client.connectionState, 'unconfigured');
+  assert.equal(client.send({ type: 'JOIN_ROOM', mode: 'create' }), false);
+});
+
+test('Auto-updater helpers, package.json publish config, and workflow metadata globs are valid', () => {
+  assert.equal(compareSemver('v3.0.1', '3.0.0'), 1);
+  assert.equal(compareSemver('3.0.0', 'v3.0.0'), 0);
+  assert.equal(compareSemver('2.9.9', '3.0.0'), -1);
+
+  assert.equal(isSelfUpdatablePlatform('win32', {}), true);
+  assert.equal(isSelfUpdatablePlatform('linux', { APPIMAGE: '/tmp/SouLinker.AppImage' }), true);
+  assert.equal(isSelfUpdatablePlatform('linux', {}), false);
+
+  const desktopPkg = JSON.parse(fs.readFileSync(path.join(ROOT, 'apps', 'desktop', 'package.json'), 'utf8'));
+  assert.ok(desktopPkg.dependencies?.['electron-updater']);
+  assert.equal(desktopPkg.build?.publish?.[0]?.provider, 'github');
+  assert.equal(desktopPkg.build?.publish?.[0]?.owner, 'Tody0224');
+  assert.equal(desktopPkg.build?.publish?.[0]?.repo, 'SouLinker');
+
+  const workflow = fs.readFileSync(path.join(ROOT, '.github', 'workflows', 'build-desktop.yml'), 'utf8');
+  assert.match(workflow, /latest\*\.yml/);
+  assert.match(workflow, /\.blockmap/);
+});
+
+test('Desktop browsers are redirected away from /mobile to /play and trap links are removed', async () => {
+  const mobileHtml = fs.readFileSync(path.join(ROOT, 'public', 'mobile', 'index.html'), 'utf8');
+  assert.match(mobileHtml, /location\.replace\(['"]\/play['"]\)/);
+
+  const playHtml = fs.readFileSync(path.join(ROOT, 'public', 'play.html'), 'utf8');
+  assert.doesNotMatch(playHtml, /href="\/mobile"/);
+
+  const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
+  assert.match(serverSrc, /pathname === '\/mobile'/);
+  assert.match(serverSrc, /Location:\s*'\/play'/);
+
+  process.env.SOULINKER_NO_LISTEN = '1';
+  const { createRequire } = await import('node:module');
+  const require = createRequire(import.meta.url);
+  const serverApi = require('../server.js');
+  await serverApi.readyPromise;
+
+  const ownServer = !serverApi.server.listening;
+  if (ownServer) {
+    await new Promise((resolve) => serverApi.server.listen(0, '127.0.0.1', resolve));
+  }
+  const { port } = serverApi.server.address();
+  try {
+    const desktopRes = await fetch(`http://127.0.0.1:${port}/mobile`, {
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/120.0.0.0 Safari/537.36' },
+    });
+    assert.equal(desktopRes.status, 302);
+    assert.equal(desktopRes.headers.get('location'), '/play');
+
+    const mobileRes = await fetch(`http://127.0.0.1:${port}/mobile`, {
+      redirect: 'manual',
+      headers: { 'User-Agent': 'Mozilla/5.0 (Linux; Android 14; Pixel 8) AppleWebKit/537.36 Chrome/120.0.0.0 Mobile Safari/537.36' },
+    });
+    assert.equal(mobileRes.status, 200);
+  } finally {
+    if (ownServer && serverApi.server.listening) {
+      await new Promise((resolve) => serverApi.server.close(resolve));
+    }
+  }
+});
+
+

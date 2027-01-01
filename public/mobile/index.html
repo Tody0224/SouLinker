@@ -12,6 +12,21 @@
   <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
   <link rel="manifest" href="/mobile/manifest.webmanifest" />
   <link rel="stylesheet" href="/mobile/mobile.css" />
+  <script>
+    (function () {
+      var proto = location.protocol;
+      if (proto === 'file:' || proto === 'capacitor:' || window.Capacitor) return;
+      var ua = (navigator.userAgent || '').toLowerCase();
+      var isMobileUa = /android|iphone|ipad|ipod|mobile|blackberry|iemobile|opera mini/.test(ua);
+      var isTouchPhone =
+        window.matchMedia &&
+        window.matchMedia('(pointer: coarse)').matches &&
+        window.innerWidth <= 820;
+      if (!isMobileUa && !isTouchPhone) {
+        location.replace('/play');
+      }
+    })();
+  </script>
 </head>
 <body class="mobile-app">
   <!-- Barra superior compacta (46px) -->

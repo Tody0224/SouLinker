@@ -74,7 +74,6 @@
         <span class="conn-dot" aria-hidden="true"></span>
         <span class="conn-label"></span>
       </span>
-      <a href="/mobile" class="toolbar-btn" style="text-decoration:none;" title="Abrir versão dedicada para celular">App Mobile</a>
       <button type="button" class="toolbar-btn hidden" data-pwa-install-btn title="Instalar SouLinker como aplicativo">Instalar</button>
       <button id="lang-toggle-btn" class="toolbar-btn lang-toggle-btn" type="button" data-i18n-title="langBtnTitle" title="Alternar idioma (Português / English)" aria-label="Alternar idioma">
         PT-BR
@@ -356,6 +355,8 @@
               <button type="button" id="import-sav-btn" class="dropdown-item" data-i18n="importSavBtn">↑ Importar .sav</button>
               <button type="button" id="export-sav-btn" class="dropdown-item" data-i18n="exportSavBtn">↓ Exportar .sav</button>
               <button type="button" id="desktop-open-saves-btn" class="dropdown-item hidden" data-i18n="openSavesFolderBtn">📂 Abrir pasta de saves</button>
+              <button type="button" id="desktop-server-btn" class="dropdown-item hidden">Servidor Co-op</button>
+              <button type="button" id="desktop-check-update-btn" class="dropdown-item hidden">Verificar atualização</button>
               <button type="button" id="desktop-fullscreen-btn" class="dropdown-item hidden" data-i18n="toggleFullscreenBtn">⛶ Tela cheia (F11)</button>
               <div class="dropdown-divider" role="separator"></div>
               <button type="button" id="erase-save-btn" class="dropdown-item dropdown-item-danger" data-i18n="eraseSaveBtn">✕ Apagar save da ROM</button>
@@ -430,6 +431,17 @@
       </div>
 
       <div id="lobby-error-banner" class="lobby-error-banner hidden" role="alert"></div>
+
+      <div id="desktop-server-bar" class="desktop-server-bar hidden">
+        <div class="desktop-server-row">
+          <label for="desktop-server-url-input" class="desktop-server-label">Servidor Co-op</label>
+          <span id="desktop-server-status" class="desktop-server-status"></span>
+        </div>
+        <div class="desktop-server-controls">
+          <input id="desktop-server-url-input" type="url" placeholder="https://seu-servidor.com" autocomplete="off" spellcheck="false" />
+          <button type="button" id="desktop-server-save-btn" class="btn-secondary">Conectar</button>
+        </div>
+      </div>
 
       <!-- 1. INTERFACE: CRIAR SALA -->
       <form id="create-room-form" class="lobby-view" data-lobby-view="create">
@@ -807,6 +819,12 @@
         <button type="button" id="confirm-accept-btn" class="btn-danger">Apagar Save</button>
       </div>
     </div>
+  </div>
+
+  <div id="desktop-update-banner" class="desktop-update-banner hidden" role="status" aria-live="polite">
+    <span id="desktop-update-text">Nova versão disponível.</span>
+    <button type="button" id="desktop-update-action-btn" class="btn-primary hidden">Reiniciar e atualizar</button>
+    <button type="button" id="desktop-update-dismiss-btn" class="icon-btn" aria-label="Fechar aviso">X</button>
   </div>
 
   <div id="toast-stack" class="toast-stack" aria-live="polite"></div>

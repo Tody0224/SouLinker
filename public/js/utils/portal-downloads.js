@@ -150,6 +150,10 @@ async function initPortalDownloads() {
       link.setAttribute('title', playTarget === '/mobile' ? 'Abrir versão celular' : 'Abrir no navegador');
     }
   }
+  const mobileOnlyLinks = Array.from(document.querySelectorAll('[data-mobile-only-link]'));
+  for (const link of mobileOnlyLinks) {
+    link.classList.toggle('hidden', playTarget !== '/mobile');
+  }
 
   let manifest = null;
   try {

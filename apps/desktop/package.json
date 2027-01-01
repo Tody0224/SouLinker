@@ -14,6 +14,9 @@
     "build:linux": "npm run prepare:web && electron-builder --linux AppImage deb --publish never",
     "build:all": "npm run prepare:web && electron-builder -wl --publish never"
   },
+  "dependencies": {
+    "electron-updater": "^6.6.2"
+  },
   "devDependencies": {
     "electron": "^35.1.5",
     "electron-builder": "^26.0.12"
@@ -25,6 +28,13 @@
     "directories": {
       "output": "dist"
     },
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "Tody0224",
+        "repo": "SouLinker"
+      }
+    ],
     "files": [
       "main.js",
       "preload.js",
