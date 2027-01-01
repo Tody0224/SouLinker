@@ -6,7 +6,7 @@
   <title>SouLinker — Emulador Co-op para Portáteis</title>
   <meta name="description" content="Jogue seus portáteis favoritos em modo cooperativo online no PC, Linux ou celular Android." />
   <meta property="og:title" content="SouLinker — Emulador Co-op para Portáteis" />
-  <meta property="og:description" content="Jogue ROMs em modo cooperativo online, Link Cable, randomizer e patches (.bps/.ips) no PC ou celular." />
+  <meta property="og:description" content="Jogue ROMs em modo cooperativo online, Link Cable 4P, radar e randomizer na Web, no PC ou no celular." />
   <meta property="og:type" content="website" />
   <meta name="theme-color" content="#080A0E" />
   <meta name="mobile-web-app-capable" content="yes" />
@@ -32,7 +32,6 @@
 
       <nav class="portal-nav" aria-label="Navegação principal">
         <a href="#recursos">Recursos</a>
-        <a href="#downloads">Downloads</a>
         <a href="#plataformas">Plataformas</a>
         <a href="/privacy.html">Privacidade</a>
         <a href="/legal.html">Licenças</a>
@@ -42,7 +41,8 @@
         <button type="button" class="portal-btn portal-btn-secondary hidden" data-pwa-install-btn>
           Instalar App
         </button>
-        <a href="/play" class="portal-btn portal-btn-primary">Abrir Emulador PC</a>
+        <a href="#downloads" class="portal-btn portal-btn-mint">Downloads</a>
+        <a href="/play" class="portal-btn portal-btn-primary" data-smart-play-btn data-smart-play-title="true">Jogar</a>
       </div>
     </div>
   </header>
@@ -53,12 +53,11 @@
         <div class="hero-copy">
           <h1>Jogue portáteis em <span>Co&#8209;op Online</span>.</h1>
           <p class="hero-lead">
-            Abra suas ROMs <code>.gba</code> ou <code>.nds</code> e jogue com amigos no PC ou celular.
+            Abra suas ROMs <code>.gba</code> ou <code>.nds</code> e jogue com amigos na Web, no PC ou no celular.
           </p>
 
           <div class="hero-cta-row">
-            <a href="/play" class="portal-btn portal-btn-primary">Jogar no PC</a>
-            <a href="/mobile" class="portal-btn portal-btn-mint">Abrir no Celular</a>
+            <a href="/play" class="portal-btn portal-btn-primary" data-smart-play-btn data-smart-play-title="true">Jogar</a>
             <button type="button" class="portal-btn portal-btn-secondary hidden" data-pwa-install-btn>
               Instalar App
             </button>
@@ -66,8 +65,8 @@
 
           <div class="hero-facts">
             <div class="hero-fact">
-              <strong>32-bit e Tela Dupla</strong>
-              <span>Arquivos .gba e .nds</span>
+              <strong>.gba e .nds</strong>
+              <span>Abra direto no app</span>
             </div>
             <div class="hero-fact">
               <strong>Co-op Online</strong>
@@ -98,16 +97,16 @@
                 <dd>.gba · .nds · .sav</dd>
               </div>
               <div class="spec-tile">
-                <dt>Patches</dt>
-                <dd>.bps e .ips integrados</dd>
-              </div>
-              <div class="spec-tile">
-                <dt>Filtros de imagem</dt>
-                <dd>Nítido, xBR, HQx, LCD</dd>
-              </div>
-              <div class="spec-tile">
                 <dt>Modos de jogo</dt>
                 <dd>Co-op · Link 4P · Solo</dd>
+              </div>
+              <div class="spec-tile">
+                <dt>Controles</dt>
+                <dd>Teclado · USB / Bluetooth</dd>
+              </div>
+              <div class="spec-tile">
+                <dt>Saves</dt>
+                <dd>Local e em pasta (PC)</dd>
               </div>
             </dl>
           </div>
@@ -128,18 +127,18 @@
           </article>
 
           <article class="feature-card accent-mint">
-            <h3>Patches .BPS / .IPS</h3>
-            <p>Aplique traduções e hacks ao abrir a ROM.</p>
+            <h3>Link Cable 4P</h3>
+            <p>Conecte até 4 jogadores em tempo real.</p>
           </article>
 
           <article class="feature-card">
-            <h3>Filtros de Tela</h3>
-            <p>Pixel Puro, Nítido, xBR, HQx e LCD.</p>
+            <h3>Radar e Guia</h3>
+            <p>Áreas, encontros, lojas e itens do mapa.</p>
           </article>
 
           <article class="feature-card accent-mint">
-            <h3>Radar e Guia</h3>
-            <p>Áreas, encontros, lojas e itens do mapa.</p>
+            <h3>Randomizer</h3>
+            <p>Misture encontros e itens por código de seed.</p>
           </article>
         </div>
       </div>
@@ -285,11 +284,11 @@ sudo apt update && sudo apt install libfuse2</code></pre>
         <div class="split-grid">
           <article class="product-card">
             <div>
-              <h3>SouLinker PC</h3>
-              <p>Tela completa com painéis de áreas, radar, equipe, Link 4P e randomizer.</p>
+              <h3>SouLinker Web</h3>
+              <p>Tela completa no navegador com painéis de áreas, radar, equipe, Link 4P e randomizer.</p>
             </div>
             <div class="product-actions">
-              <a href="/play" class="portal-btn portal-btn-primary">Abrir no PC</a>
+              <a href="/play" class="portal-btn portal-btn-primary">Abrir na Web</a>
             </div>
           </article>
 
@@ -312,7 +311,8 @@ sudo apt update && sudo apt install libfuse2</code></pre>
     <div class="portal-container footer-inner">
       <span>© SouLinker</span>
       <div class="footer-links">
-        <a href="/play">PC</a>
+        <a href="/play">Web</a>
+        <a href="#downloads">PC</a>
         <a href="/mobile">Celular</a>
         <a href="/privacy.html">Privacidade</a>
         <a href="/legal.html">Licenças</a>

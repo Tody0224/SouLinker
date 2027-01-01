@@ -19,12 +19,16 @@
         <span>SouLinker</span>
       </a>
       <nav class="portal-nav" aria-label="Navegação principal">
-        <a href="/">Início</a>
-        <a href="/play">Emulador PC</a>
-        <a href="/mobile">App Mobile</a>
+        <a href="/#recursos">Recursos</a>
+        <a href="/#plataformas">Plataformas</a>
+        <a href="/privacy.html" class="active" aria-current="page">Privacidade</a>
         <a href="/legal.html">Licenças</a>
       </nav>
-      <a href="/play" class="portal-btn portal-btn-primary">Abrir Emulador</a>
+
+      <div class="header-actions">
+        <a href="/#downloads" class="portal-btn portal-btn-mint">Downloads</a>
+        <a href="/play" class="portal-btn portal-btn-primary" data-smart-play-btn data-smart-play-title="true">Jogar</a>
+      </div>
     </div>
   </header>
 
@@ -119,5 +123,6 @@
     </div>
   </footer>
   <script type="module" src="/js/utils/pwa-client.js"></script>
+  <script type="module" src="/js/utils/portal-downloads.js"></script>
 </body>
 </html>

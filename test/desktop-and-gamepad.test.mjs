@@ -17,6 +17,7 @@ import {
 } from '../public/js/emulator/gamepad-controller.js';
 import {
   detectVisitorPlatform,
+  detectPlayTarget,
   buildArtifactDownloadUrl,
 } from '../public/js/utils/portal-downloads.js';
 
@@ -117,6 +118,12 @@ test('detectVisitorPlatform and buildArtifactDownloadUrl resolve Windows, Linux 
     'android',
   );
   assert.equal(detectVisitorPlatform('Mozilla/5.0 (Macintosh; Intel Mac OS X 14_0)', 'MacIntel'), 'other');
+
+  assert.equal(detectPlayTarget('Mozilla/5.0 (X11; Linux x86_64)', 'Linux x86_64', 1440, false), '/play');
+  assert.equal(detectPlayTarget('Mozilla/5.0 (Windows NT 10.0; Win64; x64)', 'Win32', 1440, false), '/play');
+  assert.equal(detectPlayTarget('Mozilla/5.0 (Linux; Android 14; Pixel 8)', 'Linux armv8l', 412, true), '/mobile');
+  assert.equal(detectPlayTarget('Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X)', 'iPhone', 390, true), '/mobile');
+  assert.equal(detectPlayTarget('Mozilla/5.0 (X11; Linux x86_64)', 'Linux x86_64', 420, true), '/mobile');
 
   assert.equal(
     buildArtifactDownloadUrl(

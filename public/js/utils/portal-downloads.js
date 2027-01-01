@@ -16,6 +16,19 @@ export function detectVisitorPlatform(userAgent = '', platformHint = '') {
   return 'other';
 }
 
+export function detectPlayTarget(userAgent = '', platformHint = '', viewportWidth = 1280, isCoarsePointer = false) {
+  const ua = String(userAgent || '').toLowerCase();
+  const plat = String(platformHint || '').toLowerCase();
+  const combined = `${ua} ${plat}`;
+  if (/android|iphone|ipad|ipod|mobile|blackberry|iemobile|opera mini/.test(combined)) {
+    return '/mobile';
+  }
+  if (isCoarsePointer && Number(viewportWidth) > 0 && Number(viewportWidth) <= 820) {
+    return '/mobile';
+  }
+  return '/play';
+}
+
 export function buildArtifactDownloadUrl(manifest, artifact) {
   if (!manifest || !artifact) return '';
   if (artifact.url && /^https?:\/\//i.test(artifact.url)) return artifact.url;
@@ -122,6 +135,21 @@ async function initPortalDownloads() {
   initGuideTabs();
   initCopyButtons();
   const modal = initBuildModal();
+
+  const isCoarsePointer = Boolean(window.matchMedia?.('(pointer: coarse)')?.matches);
+  const playTarget = detectPlayTarget(
+    navigator.userAgent,
+    navigator.userAgentData?.platform || navigator.platform || '',
+    window.innerWidth || 1280,
+    isCoarsePointer,
+  );
+  const smartPlayLinks = Array.from(document.querySelectorAll('[data-smart-play-btn]'));
+  for (const link of smartPlayLinks) {
+    link.setAttribute('href', playTarget);
+    if (link.dataset.smartPlayTitle === 'true') {
+      link.setAttribute('title', playTarget === '/mobile' ? 'Abrir versão celular' : 'Abrir no navegador');
+    }
+  }
 
   let manifest = null;
   try {
