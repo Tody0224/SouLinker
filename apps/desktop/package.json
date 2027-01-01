@@ -45,6 +45,7 @@
       "artifactName": "SouLinker-${version}-win-${arch}-${target}.${ext}"
     },
     "nsis": {
+      "artifactName": "SouLinker-${version}-win-x64-nsis.exe",
       "oneClick": false,
       "perMachine": false,
       "allowToChangeInstallationDirectory": true,
@@ -53,7 +54,7 @@
       "shortcutName": "SouLinker"
     },
     "portable": {
-      "artifactName": "SouLinker-${version}-win-${arch}-portable.${ext}"
+      "artifactName": "SouLinker-${version}-win-x64-portable.exe"
     },
     "linux": {
       "icon": "www/pwa-512x512.png",
@@ -63,9 +64,11 @@
       "synopsis": "Emulador cooperativo de portáteis 32-bit e tela dupla",
       "description": "SouLinker Desktop — Emulador cooperativo offline e online para portáteis 32-bit (.gba) e tela dupla (.nds), com saves locais, shaders WebGL e suporte a gamepads.",
       "desktop": {
-        "Name": "SouLinker",
-        "Comment": "Emulador Co-op para Portáteis",
-        "Categories": "Game;Emulator;"
+        "entry": {
+          "Name": "SouLinker",
+          "Comment": "Emulador Co-op para Portáteis",
+          "Categories": "Game;Emulator;"
+        }
       },
       "target": [
         {
@@ -77,20 +80,14 @@
           "arch": ["x64"]
         }
       ],
-      "artifactName": "SouLinker-${version}-linux-${arch}.${ext}"
+      "artifactName": "SouLinker-${version}-linux-x64.${ext}"
+    },
+    "appImage": {
+      "artifactName": "SouLinker-${version}-linux-x64.AppImage"
     },
     "deb": {
       "packageName": "soulinker-desktop",
-      "depends": [
-        "libgtk-3-0",
-        "libnotify4",
-        "libnss3",
-        "libxss1",
-        "libxtst6",
-        "xdg-utils",
-        "libatspi2.0-0",
-        "libuuid1"
-      ]
+      "artifactName": "SouLinker-${version}-linux-x64.deb"
     }
   }
 }
