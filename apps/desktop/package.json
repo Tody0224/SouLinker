@@ -4,13 +4,15 @@
   "description": "SouLinker Desktop — Emulador cooperativo de portáteis 32-bit e tela dupla para Windows e Linux.",
   "author": "SouLinker",
   "license": "MIT",
+  "homepage": "https://github.com/Tody0224/SouLinker",
+  "desktopName": "soulinker-desktop.desktop",
   "main": "main.js",
   "scripts": {
     "prepare:web": "node scripts/bundle-desktop-web.mjs",
     "start": "npm run prepare:web && electron .",
-    "build:win": "npm run prepare:web && electron-builder --win nsis portable",
-    "build:linux": "npm run prepare:web && electron-builder --linux AppImage deb",
-    "build:all": "npm run prepare:web && electron-builder -wl"
+    "build:win": "npm run prepare:web && electron-builder --win nsis portable --publish never",
+    "build:linux": "npm run prepare:web && electron-builder --linux AppImage deb --publish never",
+    "build:all": "npm run prepare:web && electron-builder -wl --publish never"
   },
   "devDependencies": {
     "electron": "^35.1.5",
@@ -31,7 +33,7 @@
       "!www/assets/aistudio/**/*"
     ],
     "win": {
-      "icon": "www/pwa-512x512.png",
+      "icon": "www/assets/soulinker-icon.png",
       "target": [
         {
           "target": "nsis",
@@ -57,7 +59,7 @@
       "artifactName": "SouLinker-${version}-win-x64-portable.exe"
     },
     "linux": {
-      "icon": "www/pwa-512x512.png",
+      "icon": "www/assets/soulinker-icon.png",
       "category": "Game",
       "executableName": "soulinker-desktop",
       "maintainer": "SouLinker <support@soulinker.app>",
