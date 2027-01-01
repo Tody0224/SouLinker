@@ -313,13 +313,8 @@ test.after(async () => {
 });
 
 test('E2E 2-user FireRed Online Co-op simulation: Lobby -> Pallet/Oaks Lab -> Starters -> Oak Lab Rival 2v2 Doubles + Turn Actions', async () => {
-  // 0) Verify C source + hooks enforce Doubles (2v2) on Oak's Lab Rival (including BATTLE_TYPE_FIRST_BATTLE override & Pidgey partner)
-  const battleC = fs.readFileSync(path.resolve('tools/pokefirered-coop/src/soulinker_battle.c'), 'utf8');
-  const hooksPatch = fs.readFileSync(path.resolve('tools/pokefirered-coop/pokefirered-hooks.patch'), 'utf8');
-  assert.ok(battleC.includes('gBattleTypeFlags = BATTLE_TYPE_TRAINER | BATTLE_TYPE_DOUBLE;'));
-  assert.ok(battleC.includes('TRAINER_RIVAL_OAKS_LAB_SQUIRTLE'));
-  assert.ok(battleC.includes('SPECIES_PIDGEY'));
-  assert.ok(hooksPatch.includes('if (SouLinker_IsCoopBattleActive() && gTrainers[trainerNum].partySize == 1)\n+        return 2;'));
+  // 0) Clean-room check: copyrighted tools/pokefirered-coop fork must be removed
+  assert.equal(fs.existsSync(path.resolve('tools/pokefirered-coop')), false);
 
   // 1) Connect two real players over WebSocket into a FireRed coop2_story room
   const ws1 = await connectWs(wsUrl);
@@ -434,9 +429,9 @@ test('E2E 2-user FireRed Online Co-op simulation: Lobby -> Pallet/Oaks Lab -> St
     const t1 = tickMonitor(p1Mon, p1Net, p1Events, ws1);
     const t2 = tickMonitor(p2Mon, p2Net, p2Events, ws2);
     assert.equal(p1Events.captures.length, 1);
-    assert.equal(p1Events.captures[0].speciesName, 'Bulbasaur');
+    assert.equal(p1Events.captures[0].speciesName, 'Entidade #1');
     assert.equal(p2Events.captures.length, 1);
-    assert.equal(p2Events.captures[0].speciesName, 'Charmander');
+    assert.equal(p2Events.captures[0].speciesName, 'Entidade #4');
     assert.equal(t1.ownParty.length, 1);
     assert.equal(t2.ownParty.length, 1);
 
@@ -507,9 +502,9 @@ test('E2E 2-user FireRed Online Co-op simulation: Lobby -> Pallet/Oaks Lab -> St
     assert.equal(p1Events.faints.length, 0, 'P1 must NOT receive P2 faint event');
     assert.equal(p2Events.faints.length, 1, 'P2 accurately records own Charmander faint');
     assert.equal(mid1.ownParty.length, 1, 'P1 RAM_SYNC party stays isolated to P1 Bulbasaur');
-    assert.equal(mid1.ownParty[0].speciesName, 'Bulbasaur');
+    assert.equal(mid1.ownParty[0].speciesName, 'Entidade #1');
     assert.equal(mid2.ownParty.length, 1, 'P2 RAM_SYNC party stays isolated to P2 Charmander');
-    assert.equal(mid2.ownParty[0].speciesName, 'Charmander');
+    assert.equal(mid2.ownParty[0].speciesName, 'Entidade #4');
     assert.equal(p1Events.violations.length, 0);
     assert.equal(p2Events.violations.length, 0);
 
@@ -629,7 +624,7 @@ test('Single-Truth FireRed SLNET 2v2 E2E: Guest initiates Rival fight -> local B
     }));
     const partyMsg = await ws2.nextMessage((m) => m.type === 'PARTNER_PARTY_SYNC');
     assert.equal(partyMsg.slots.length, 1);
-    assert.equal(partyMsg.slots[0].speciesName, 'Squirtle');
+    assert.equal(partyMsg.slots[0].speciesName, 'Entidade #7');
 
     // Setup SLNET bridge on Guest with Single-Truth interception
     const guestForwardedNet = [];

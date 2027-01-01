@@ -1250,7 +1250,7 @@ select option {
   font-weight: 700;
 }
 
-/* ==================== CONSOLE NINTENDO DS INDIGO TRANSLÚCIDO ==================== */
+/* ==================== CONSOLE DUAL-SCREEN INDIGO TRANSLÚCIDO ==================== */
 
 .nds-shell {
   --nds-vert-cap: 620px;
@@ -2354,7 +2354,7 @@ select option {
   font-weight: 600;
 }
 
-/* Party Pokémon com barras de HP animadas via transform: scaleX() */
+/* Equipe ativa com barras de HP animadas via transform: scaleX() */
 .party-grid {
   display: grid;
   grid-template-columns: 1fr;
@@ -2666,7 +2666,7 @@ select option {
   grid-column: 1 / -1;
 }
 
-/* Seletor Segmentado de Console (GBA | Nintendo DS) no Lobby */
+/* Seletor Segmentado de Console (32-bit | Dual-Screen) no Lobby */
 .console-picker-field {
   display: flex;
   flex-direction: column;
@@ -2750,7 +2750,7 @@ select option {
   color: var(--link-mint);
 }
 
-/* Ações rápidas inline nos cards de rota do Nintendo DS */
+/* Ações rápidas inline nos cards de rota do console Dual-Screen */
 .ds-route-actions {
   margin-top: 8px;
   padding-top: 8px;
@@ -3941,7 +3941,7 @@ select option {
   }
 }
 
-/* ==================== ESPÉCIES NATIVAS, BUSCA, APELIDO E INSÍGNIAS (NINTENDO DS) ==================== */
+/* ==================== ESPÉCIES, BUSCA, APELIDO E INSÍGNIAS (DUAL-SCREEN) ==================== */
 
 .ds-encounters-strip {
   margin-top: 8px;
@@ -4421,7 +4421,7 @@ select option {
     border-radius: 5px;
   }
 
-  /* Carcaça Nintendo DS maximizada no celular retrato (duas telas 4:3 sem esticar) */
+  /* Carcaça Dual-Screen maximizada no celular retrato (duas telas 4:3 sem esticar) */
   .nds-shell {
     width: min(99vw, 480px, calc((100dvh - 268px) * 0.6667));
   }
@@ -4672,7 +4672,7 @@ select option {
     border: 1px solid rgba(154, 146, 255, 0.16);
   }
 
-  /* Botões A/B (GBA) e X/Y/A/B (Nintendo DS) */
+  /* Botões A/B (32-bit) e X/Y/A/B (Dual-Screen) */
   .touch-face-cluster {
     position: relative;
     width: 136px;
@@ -4705,7 +4705,7 @@ select option {
     border-color: rgba(20, 216, 155, 0.42);
   }
 
-  /* Layout Nintendo DS (losango X / Y / A / B) */
+  /* Layout Dual-Screen (losango X / Y / A / B) */
   .touch-gamepad[data-console="nds"] .touch-face {
     width: 46px;
     height: 46px;
@@ -4961,7 +4961,7 @@ select option {
   }
 }
 
-/* ==================== PAINEL DE ITENS DA CIDADE (FIRERED RADAR & LOJAS) ==================== */
+/* ==================== PAINEL DE ITENS DA CIDADE (RADAR & LOJAS) ==================== */
 .items-panel {
   display: flex;
   flex-direction: column;

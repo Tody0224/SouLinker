@@ -1,0 +1,96 @@
+{
+  "name": "soulinker-desktop",
+  "version": "3.0.0",
+  "description": "SouLinker Desktop — Emulador cooperativo de portáteis 32-bit e tela dupla para Windows e Linux.",
+  "author": "SouLinker",
+  "license": "MIT",
+  "main": "main.js",
+  "scripts": {
+    "prepare:web": "node scripts/bundle-desktop-web.mjs",
+    "start": "npm run prepare:web && electron .",
+    "build:win": "npm run prepare:web && electron-builder --win nsis portable",
+    "build:linux": "npm run prepare:web && electron-builder --linux AppImage deb",
+    "build:all": "npm run prepare:web && electron-builder -wl"
+  },
+  "devDependencies": {
+    "electron": "^35.1.5",
+    "electron-builder": "^26.0.12"
+  },
+  "build": {
+    "appId": "app.soulinker.desktop",
+    "productName": "SouLinker",
+    "copyright": "Copyright © SouLinker",
+    "directories": {
+      "output": "dist"
+    },
+    "files": [
+      "main.js",
+      "preload.js",
+      "lib/**/*",
+      "www/**/*",
+      "!www/assets/aistudio/**/*"
+    ],
+    "win": {
+      "icon": "www/pwa-512x512.png",
+      "target": [
+        {
+          "target": "nsis",
+          "arch": ["x64"]
+        },
+        {
+          "target": "portable",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "SouLinker-${version}-win-${arch}-${target}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "perMachine": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "SouLinker"
+    },
+    "portable": {
+      "artifactName": "SouLinker-${version}-win-${arch}-portable.${ext}"
+    },
+    "linux": {
+      "icon": "www/pwa-512x512.png",
+      "category": "Game",
+      "executableName": "soulinker-desktop",
+      "maintainer": "SouLinker <support@soulinker.app>",
+      "synopsis": "Emulador cooperativo de portáteis 32-bit e tela dupla",
+      "description": "SouLinker Desktop — Emulador cooperativo offline e online para portáteis 32-bit (.gba) e tela dupla (.nds), com saves locais, shaders WebGL e suporte a gamepads.",
+      "desktop": {
+        "Name": "SouLinker",
+        "Comment": "Emulador Co-op para Portáteis",
+        "Categories": "Game;Emulator;"
+      },
+      "target": [
+        {
+          "target": "AppImage",
+          "arch": ["x64"]
+        },
+        {
+          "target": "deb",
+          "arch": ["x64"]
+        }
+      ],
+      "artifactName": "SouLinker-${version}-linux-${arch}.${ext}"
+    },
+    "deb": {
+      "packageName": "soulinker-desktop",
+      "depends": [
+        "libgtk-3-0",
+        "libnotify4",
+        "libnss3",
+        "libxss1",
+        "libxtst6",
+        "xdg-utils",
+        "libatspi2.0-0",
+        "libuuid1"
+      ]
+    }
+  }
+}

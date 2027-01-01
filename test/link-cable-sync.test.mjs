@@ -255,13 +255,13 @@ test('Gen3 species name parser detects 13-byte Quetzal stride instead of misread
   assert.equal(parsed.byNational[118], 'Goldeen');
   assert.equal(parsed.byNational[129], 'Magikarp');
 
-  // Corrupt/unknown table layout must fall back cleanly to built-in SPECIES_NAMES
+  // Corrupt/unknown table layout must fall back cleanly without bundled copyrighted species names
   const junkRom = new Uint8Array(0x2000);
   junkRom.fill(0xbb); // 'A' repeated without terminators
   const fallback = parseSpeciesNamesFromRom(junkRom, 0x100);
   assert.equal(fallback.extractedFromRom, false);
-  assert.equal(fallback.byNational[118], 'Goldeen');
-  assert.equal(fallback.byNational[129], 'Magikarp');
+  assert.equal(fallback.byInternal[118], 'Entidade #118');
+  assert.equal(fallback.byInternal[129], 'Entidade #129');
 });
 
 test('MgbaBridge deduplicates setLinkTargetFps calls to prevent setCoreSettings micro-stutters', async () => {

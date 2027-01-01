@@ -68,23 +68,23 @@ const STORAGE_MUTED_KEY = 'sl_gba_muted_v1';
 const IDB_NAME = 'soulinker_nds_saves';
 const IDB_STORE = 'saves';
 
-// Prefixos de 3 letras do GameCode no cabeçalho NDS (0x0C..0x0F)
+// Prefixos de 3 letras do GameCode no cabeçalho Dual-Screen (0x0C..0x0F)
 const NDS_GAME_CODE_MAP = {
-  IRB: { gameVersion: 'bw', gameName: 'Pokémon Black' },
-  IRA: { gameVersion: 'bw', gameName: 'Pokémon White' },
-  IRE: { gameVersion: 'b2w2', gameName: 'Pokémon Black 2' },
-  IRD: { gameVersion: 'b2w2', gameName: 'Pokémon White 2' },
-  ADA: { gameVersion: 'bw', gameName: 'Pokémon Diamond' },
-  APA: { gameVersion: 'bw', gameName: 'Pokémon Pearl' },
-  CPU: { gameVersion: 'bw', gameName: 'Pokémon Platinum' },
-  IPK: { gameVersion: 'bw', gameName: 'Pokémon HeartGold' },
-  IPG: { gameVersion: 'bw', gameName: 'Pokémon SoulSilver' }
+  IRB: { gameVersion: 'bw', gameName: 'ROM Dual-Screen (IRB)' },
+  IRA: { gameVersion: 'bw', gameName: 'ROM Dual-Screen (IRA)' },
+  IRE: { gameVersion: 'b2w2', gameName: 'ROM Dual-Screen (IRE)' },
+  IRD: { gameVersion: 'b2w2', gameName: 'ROM Dual-Screen (IRD)' },
+  ADA: { gameVersion: 'bw', gameName: 'ROM Dual-Screen (ADA)' },
+  APA: { gameVersion: 'bw', gameName: 'ROM Dual-Screen (APA)' },
+  CPU: { gameVersion: 'bw', gameName: 'ROM Dual-Screen (CPU)' },
+  IPK: { gameVersion: 'bw', gameName: 'ROM Dual-Screen (IPK)' },
+  IPG: { gameVersion: 'bw', gameName: 'ROM Dual-Screen (IPG)' }
 };
 
 /**
- * Lê o cabeçalho padrão de uma ROM Nintendo DS (.nds).
+ * Lê o cabeçalho padrão de uma ROM Dual-Screen (.nds).
  * Offset 0x00..0x0B: título interno (ASCII 12 bytes)
- * Offset 0x0C..0x0F: código do jogo (4 bytes, ex: IRBO, IRAO, IREO, IRDO)
+ * Offset 0x0C..0x0F: código do jogo (4 bytes)
  */
 export function parseNdsRomHeader(bytes) {
   if (!bytes || bytes.length < 0x160) {
@@ -93,7 +93,7 @@ export function parseNdsRomHeader(bytes) {
       title: '',
       gameCode: '',
       gameVersion: 'bw',
-      gameName: 'Nintendo DS'
+      gameName: 'ROM Dual-Screen'
     };
   }
 
@@ -115,7 +115,7 @@ export function parseNdsRomHeader(bytes) {
   const prefix3 = gameCode.slice(0, 3);
   const matched = NDS_GAME_CODE_MAP[prefix3];
   const gameVersion = matched ? matched.gameVersion : (title.includes('2') ? 'b2w2' : 'bw');
-  const gameName = matched ? matched.gameName : (title || 'Nintendo DS');
+  const gameName = matched ? matched.gameName : (title || 'ROM Dual-Screen');
 
   return {
     valid: gameCode.length === 4 || title.length > 0,
@@ -421,12 +421,12 @@ function ensureNdsCoreScriptLoaded() {
         resolve(window.createSoulinkerNdsCore);
       } else {
         coreScriptPromise = null;
-        reject(new Error('Núcleo Nintendo DS não inicializou corretamente.'));
+        reject(new Error('Núcleo Dual-Screen não inicializou corretamente.'));
       }
     };
     script.onerror = () => {
       coreScriptPromise = null;
-      reject(new Error('Não foi possível carregar o núcleo Nintendo DS (/vendor/nds/desmume-core.js).'));
+      reject(new Error('Não foi possível carregar o núcleo Dual-Screen (/vendor/nds/desmume-core.js).'));
     };
     document.head.appendChild(script);
   });
@@ -833,7 +833,7 @@ export class NdsBridge {
       const timeout = setTimeout(() => {
         if (!settled) {
           settled = true;
-          reject(new Error('Tempo limite esgotado ao iniciar o núcleo Nintendo DS.'));
+          reject(new Error('Tempo limite esgotado ao iniciar o núcleo Dual-Screen.'));
         }
       }, 25000);
 
@@ -853,7 +853,7 @@ export class NdsBridge {
             if (!settled) {
               settled = true;
               clearTimeout(timeout);
-              reject(new Error(String(reason || 'Núcleo Nintendo DS abortado.')));
+              reject(new Error(String(reason || 'Núcleo Dual-Screen abortado.')));
             }
           }
         });
@@ -914,7 +914,7 @@ export class NdsBridge {
 
     const fileSize = overrideRomBytes instanceof Uint8Array ? overrideRomBytes.length : file.size;
     if (fileSize < 0x1000) {
-      throw new Error('Arquivo muito pequeno para ser uma ROM de Nintendo DS válida.');
+      throw new Error('Arquivo muito pequeno para ser uma ROM Dual-Screen (.nds) válida.');
     }
 
     // Lê apenas o 1º MB para validar cabeçalho e calcular hash antes de alocar a ROM inteira

@@ -1,5 +1,4 @@
 const http = require('http');
-const https = require('https');
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
@@ -12,7 +11,7 @@ const PORT = Number(process.env.PORT) || 3000;
 const PUBLIC_DIR = path.resolve(__dirname, 'public');
 const ROOM_IDLE_TTL_MS = 2 * 60 * 60 * 1000; // 2h sem jogadores conectados -> libera RAM
 const PERSIST_DEBOUNCE_MS = 1500;
-const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.svg', '.wasm', '.bps']);
+const COMPRESSIBLE_EXTS = new Set(['.html', '.css', '.js', '.mjs', '.json', '.webmanifest', '.svg', '.wasm', '.bps']);
 const IMMUTABLE_EXTS = new Set(['.png', '.jpg', '.jpeg', '.webp', '.woff', '.woff2', '.ico']);
 
 const MIME_TYPES = {
@@ -21,6 +20,7 @@ const MIME_TYPES = {
   '.js': 'application/javascript; charset=utf-8',
   '.mjs': 'application/javascript; charset=utf-8',
   '.json': 'application/json; charset=utf-8',
+  '.webmanifest': 'application/manifest+json; charset=utf-8',
   '.wasm': 'application/wasm',
   '.png': 'image/png',
   '.jpg': 'image/jpeg',
@@ -113,8 +113,8 @@ function sanitizeCoopRawPartySlots(rawSlots) {
       pid: (Number(s.pid) || 0) >>> 0,
       otId: (Number(s.otId) || 0) >>> 0,
       speciesId: Math.max(0, Math.min(1000, Math.floor(Number(s.speciesId) || 0))),
-      speciesName: String(s.speciesName || 'Pokémon').slice(0, 24),
-      nickname: String(s.nickname || s.speciesName || 'Pokémon').slice(0, 20),
+      speciesName: String(s.speciesName || 'Companheiro').slice(0, 24),
+      nickname: String(s.nickname || s.speciesName || 'Companheiro').slice(0, 20),
       level: Math.max(1, Math.min(100, Math.floor(Number(s.level) || 1))),
       hp: Math.max(0, Math.min(999, Math.floor(Number(s.hp) || 0))),
       maxHp: Math.max(1, Math.min(999, Math.floor(Number(s.maxHp) || 1))),
@@ -129,8 +129,8 @@ function sanitizeCoopMonPreviewList(list) {
   return list.slice(0, 6).map((m) => ({
     pid: (Number(m?.pid) || 0) >>> 0,
     speciesId: Math.max(0, Math.min(1000, Math.floor(Number(m?.speciesId) || 0))),
-    speciesName: String(m?.speciesName || 'Pokémon').slice(0, 24),
-    nickname: String(m?.nickname || m?.speciesName || 'Pokémon').slice(0, 20),
+    speciesName: String(m?.speciesName || 'Companheiro').slice(0, 24),
+    nickname: String(m?.nickname || m?.speciesName || 'Companheiro').slice(0, 20),
     level: Math.max(1, Math.min(100, Math.floor(Number(m?.level) || 1))),
     hp: Math.max(0, Math.min(999, Math.floor(Number(m?.hp) || 0))),
     maxHp: Math.max(1, Math.min(999, Math.floor(Number(m?.maxHp) || 1)))
@@ -408,17 +408,17 @@ function randomFromAlphabet(length) {
 
 function generateFixedRoomCode(consoleType, gameVersion) {
   const prefixMap = {
-    emerald: 'EMR',
-    firered: 'FRD',
-    bw: 'UNV',
-    b2w2: 'B2W'
+    emerald: 'SL3',
+    firered: 'SLR',
+    bw: 'SLD',
+    b2w2: 'SL2'
   };
-  const prefix = prefixMap[gameVersion] || (consoleType === 'nds' ? 'NDS' : 'GBA');
+  const prefix = prefixMap[gameVersion] || (consoleType === 'nds' ? 'SLD' : 'SL3');
   return `${prefix}-${randomFromAlphabet(4)}-${randomFromAlphabet(4)}`;
 }
 
 function generateRandomizerSeed(consoleType, gameVersion) {
-  const prefix = gameVersion === 'b2w2' ? 'B2W' : gameVersion === 'bw' ? 'UNV' : gameVersion === 'firered' ? 'KNT' : consoleType === 'nds' ? 'NDS' : 'HNN';
+  const prefix = gameVersion === 'b2w2' ? 'SL2' : gameVersion === 'bw' ? 'SLD' : gameVersion === 'firered' ? 'SLR' : consoleType === 'nds' ? 'SLD' : 'SL3';
   return `${prefix}-${randomFromAlphabet(6)}`;
 }
 
@@ -543,81 +543,8 @@ function sweepIdleRooms(now = Date.now(), ttlMs = ROOM_IDLE_TTL_MS) {
   return evicted;
 }
 
-const SPRITE_CACHE_MAX = 150;
-const SPRITE_NEG_TTL_MS = 60 * 1000;
-const SPRITE_MAX_BYTES = 128 * 1024;
-const spriteCache = new Map(); // id -> { buf: Buffer | null, expiresAt: number }
-const spriteInFlight = new Map(); // id -> Promise<Buffer | null>
-
-function setSpriteCache(id, buf, ttlMs = 0) {
-  if (spriteCache.has(id)) spriteCache.delete(id);
-  if (spriteCache.size >= SPRITE_CACHE_MAX) {
-    const oldest = spriteCache.keys().next().value;
-    if (oldest !== undefined) spriteCache.delete(oldest);
-  }
-  spriteCache.set(id, { buf, expiresAt: ttlMs > 0 ? Date.now() + ttlMs : 0 });
-}
-
-function fetchSpritePngFromUpstream(speciesId) {
-  const url = `https://raw.githubusercontent.com/PokeAPI/sprites/master/sprites/pokemon/${speciesId}.png`;
-  return new Promise((resolve) => {
-    const req = https.get(url, { timeout: 4000, headers: { 'User-Agent': 'SouLinker/1.0' } }, (upRes) => {
-      const ct = String(upRes.headers['content-type'] || '');
-      if (upRes.statusCode !== 200 || !ct.startsWith('image/png')) {
-        upRes.resume();
-        resolve(null);
-        return;
-      }
-      const chunks = [];
-      let total = 0;
-      upRes.on('data', (chunk) => {
-        total += chunk.length;
-        if (total > SPRITE_MAX_BYTES) {
-          upRes.destroy();
-          req.destroy();
-          resolve(null);
-          return;
-        }
-        chunks.push(chunk);
-      });
-      upRes.on('end', () => resolve(total > 0 ? Buffer.concat(chunks, total) : null));
-      upRes.on('error', () => resolve(null));
-    });
-    req.on('timeout', () => {
-      req.destroy();
-      resolve(null);
-    });
-    req.on('error', () => resolve(null));
-  });
-}
-
-async function getPokemonSpritePng(speciesId) {
-  const cached = spriteCache.get(speciesId);
-  if (cached) {
-    if (cached.expiresAt === 0 || cached.expiresAt > Date.now()) {
-      spriteCache.delete(speciesId);
-      spriteCache.set(speciesId, cached);
-      return cached.buf;
-    }
-    spriteCache.delete(speciesId);
-  }
-  if (spriteInFlight.has(speciesId)) {
-    return spriteInFlight.get(speciesId);
-  }
-  const promise = fetchSpritePngFromUpstream(speciesId)
-    .then((buf) => {
-      setSpriteCache(speciesId, buf, buf ? 0 : SPRITE_NEG_TTL_MS);
-      return buf;
-    })
-    .finally(() => {
-      spriteInFlight.delete(speciesId);
-    });
-  spriteInFlight.set(speciesId, promise);
-  return promise;
-}
-
 function applyIsolationHeaders(res) {
-  // Obrigatório para habilitar SharedArrayBuffer (crossOriginIsolated = true) no mGBA WASM
+  // Obrigatório para habilitar SharedArrayBuffer (crossOriginIsolated = true) nos núcleos WASM
   res.setHeader('Cross-Origin-Opener-Policy', 'same-origin');
   res.setHeader('Cross-Origin-Embedder-Policy', 'require-corp');
   res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
@@ -628,6 +555,13 @@ const server = http.createServer((req, res) => {
 
   const reqUrl = new URL(req.url || '/', `http://${req.headers.host || 'localhost'}`);
   const pathname = decodeURIComponent(reqUrl.pathname);
+
+  // Links de convite antigos (/?room=...) redirecionam direto para o Emulador PC (/play?room=...)
+  if (pathname === '/' && reqUrl.searchParams.has('room')) {
+    res.writeHead(302, { Location: `/play${reqUrl.search}` });
+    res.end();
+    return;
+  }
 
   if (pathname === '/api/health' || pathname === '/health') {
     const wasmCoreAvailable = checkWasmCoreAvailable();
@@ -646,37 +580,6 @@ const server = http.createServer((req, res) => {
     return;
   }
 
-  const spriteMatch = /^\/api\/sprite\/(\d{1,4})$/.exec(pathname);
-  if (spriteMatch) {
-    const speciesId = Number(spriteMatch[1]);
-    if (!Number.isInteger(speciesId) || speciesId < 1 || speciesId > 1025) {
-      res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8' });
-      res.end('Not Found');
-      return;
-    }
-    getPokemonSpritePng(speciesId)
-      .then((buf) => {
-        if (!buf) {
-          res.writeHead(404, { 'Content-Type': 'text/plain; charset=utf-8', 'Cache-Control': 'public, max-age=60' });
-          res.end('Sprite unavailable');
-          return;
-        }
-        res.writeHead(200, {
-          'Content-Type': 'image/png',
-          'Content-Length': buf.length,
-          'Cache-Control': 'public, max-age=604800, immutable'
-        });
-        res.end(buf);
-      })
-      .catch(() => {
-        if (!res.headersSent) {
-          res.writeHead(502, { 'Content-Type': 'text/plain; charset=utf-8' });
-          res.end('Bad Gateway');
-        }
-      });
-    return;
-  }
-
   if (pathname === '/vendor/mgba/mgba.data') {
     const realDataPath = path.join(PUBLIC_DIR, 'vendor', 'mgba', 'mgba.data');
     if (!fs.existsSync(realDataPath)) {
@@ -690,7 +593,20 @@ const server = http.createServer((req, res) => {
     }
   }
 
-  const relativePath = pathname === '/' ? 'index.html' : pathname.replace(/^\/+/, '');
+  let relativePath;
+  if (pathname === '/' || pathname === '/index.html') {
+    relativePath = 'index.html';
+  } else if (pathname === '/play' || pathname === '/play/') {
+    relativePath = 'play.html';
+  } else if (pathname === '/mobile' || pathname === '/mobile/') {
+    relativePath = 'mobile/index.html';
+  } else if (pathname === '/privacy' || pathname === '/privacy/') {
+    relativePath = 'privacy.html';
+  } else if (pathname === '/legal' || pathname === '/legal/') {
+    relativePath = 'legal.html';
+  } else {
+    relativePath = pathname.replace(/^\/+/, '');
+  }
   const resolvedPath = path.resolve(PUBLIC_DIR, relativePath);
 
   // Bloqueia path traversal fora de /public com barreira explícita de separador
@@ -1662,7 +1578,7 @@ wss.on('connection', (ws) => {
       const isCoop = isCoopRoom(room);
       const routeId = Number(msg.routeId);
       const record = getRouteBag(room, player)?.[routeId];
-      const victimName = msg.nickname || msg.speciesName || 'Pokémon';
+      const victimName = msg.nickname || msg.speciesName || 'Companheiro';
       const autoReleaseActive = Boolean(room.rules.permadeathSyncRelease && room.rules.autoRelease);
 
       if (record) {
@@ -1702,8 +1618,8 @@ wss.on('connection', (ws) => {
         room,
         'DEATH',
         isCoop
-          ? `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`}!${suffix}`
-          : `${victimName} de ${player.name} morreu em ${record?.routeName || `Rota #${routeId}`} (Time ${player.team})!${suffix}`
+          ? `${victimName} de ${player.name} morreu em ${record?.routeName || `Área #${routeId}`}!${suffix}`
+          : `${victimName} de ${player.name} morreu em ${record?.routeName || `Área #${routeId}`} (Time ${player.team})!${suffix}`
       );
       broadcastRoom(room);
       return;
@@ -1713,7 +1629,7 @@ wss.on('connection', (ws) => {
       const routeId = Number(msg.routeId);
       const record = getRouteBag(room, player)?.[routeId];
       const autoReleaseActive = Boolean(room.rules.permadeathSyncRelease && room.rules.autoRelease);
-      const victimName = msg.nickname || msg.speciesName || 'Pokémon';
+      const victimName = msg.nickname || msg.speciesName || 'Companheiro';
       if (record && record.members[player.id]) {
         record.members[player.id].released = true;
         if (autoReleaseActive) {
@@ -1849,7 +1765,7 @@ wss.on('connection', (ws) => {
         sendJson(ws, {
           type: 'ERROR',
           code: 'LINK_ROM_REQUIRED',
-          message: 'Carregue sua ROM do Pokémon Quetzal antes de conectar o Cabo Link.'
+          message: 'Carregue sua ROM (.gba) antes de conectar o Cabo Link.'
         });
         return;
       }
@@ -1910,7 +1826,7 @@ wss.on('connection', (ws) => {
             const mismatchMsg = {
               type: 'ERROR',
               code: 'LINK_ROM_MISMATCH',
-              message: 'As duas ROMs precisam ser a mesma versão do Pokémon Quetzal para conectar via Cabo Link.'
+              message: 'As duas ROMs precisam ser idênticas para conectar via Cabo Link.'
             };
             sendJson(p1.ws, mismatchMsg);
             sendJson(p2.ws, mismatchMsg);
@@ -1926,7 +1842,7 @@ wss.on('connection', (ws) => {
           lc.p1PlayerId = p1.id;
           lc.p2PlayerId = p2.id;
           lc.romHash = p1Data.romHash;
-          lc.romTitle = p1Data.romTitle || p2Data.romTitle || 'Pokémon Quetzal';
+          lc.romTitle = p1Data.romTitle || p2Data.romTitle || 'ROM 32-bit';
 
           const basePayload = {
             type: 'LINK_SESSION_START',
@@ -2186,7 +2102,7 @@ wss.on('connection', (ws) => {
         return;
       }
 
-      const romTitle = String(msg.romTitle || player.romTitle || room._link4PendingSaves[player.id]?.romTitle || 'Pokémon Quetzal').trim().slice(0, 48);
+      const romTitle = String(msg.romTitle || player.romTitle || room._link4PendingSaves[player.id]?.romTitle || 'ROM 32-bit').trim().slice(0, 48);
 
       // Coleta convidados prontos (ou conectados selecionados) até maxPlayers (2..4)
       const connectedPeers = room.players.filter((p) => p.id !== player.id && p.connected && p.ws && p.ws.readyState === 1);

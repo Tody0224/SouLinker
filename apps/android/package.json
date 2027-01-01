@@ -1,0 +1,19 @@
+{
+  "name": "soulinker-android",
+  "version": "3.0.0",
+  "private": true,
+  "description": "Aplicativo Android independente do SouLinker empacotado com Capacitor para a Google Play Store.",
+  "scripts": {
+    "prepare:web": "node scripts/bundle-mobile-web.mjs",
+    "cap:sync": "npm run prepare:web && npx cap sync android",
+    "open:android": "npx cap open android",
+    "build:aab": "npm run cap:sync && cd android && ./gradlew bundleRelease"
+  },
+  "dependencies": {
+    "@capacitor/android": "^6.1.2",
+    "@capacitor/core": "^6.1.2"
+  },
+  "devDependencies": {
+    "@capacitor/cli": "^6.1.2"
+  }
+}

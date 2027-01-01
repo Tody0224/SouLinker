@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <title>SouLinker Mobile</title>
+  <meta name="description" content="SouLinker Mobile — Aplicativo independente de emulação cooperativa para portáteis 32-bit e tela dupla." />
+  <meta name="theme-color" content="#080A0E" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <link rel="icon" type="image/png" href="/assets/soulinker-icon.png" />
+  <link rel="apple-touch-icon" href="/apple-touch-icon.png" />
+  <link rel="manifest" href="/mobile/manifest.webmanifest" />
+  <link rel="stylesheet" href="/mobile/mobile.css" />
+</head>
+<body class="mobile-app">
+  <!-- Barra superior compacta (46px) -->
+  <header class="m-topbar">
+    <div class="m-brand">
+      <img src="/assets/soulinker-icon.png" alt="SouLinker" width="24" height="24" />
+      <div class="m-brand-text">
+        <strong id="m-rom-title">SouLinker</strong>
+        <span id="m-room-meta">Modo Solo Offline</span>
+      </div>
+    </div>
+
+    <div class="m-top-actions">
+      <button type="button" id="m-quick-ff-btn" class="m-top-btn" aria-label="Alternar Fast Forward" title="Velocidade rápida">1x</button>
+      <button type="button" id="m-conn-btn" class="m-conn-btn" aria-label="Abrir Co-op e conexão">
+        <span id="m-conn-dot" class="m-conn-dot offline" aria-hidden="true"></span>
+        <span id="m-conn-label">Solo</span>
+      </button>
+    </div>
+  </header>
+
+  <div data-offline-banner class="m-offline-bar hidden" role="status" aria-live="polite">
+    Sem internet — jogue normalmente no modo local offline
+  </div>
+
+  <!-- Área principal: Tela do Emulador + Controle Tátil -->
+  <main class="m-stage" id="m-stage">
+    <section class="m-screen-frame" aria-label="Tela do emulador">
+      <!-- Tela 32-bit (.gba) -->
+      <div id="m-gba-container" class="m-viewport m-viewport-gba">
+        <canvas id="gba-screen" width="240" height="160" data-testid="mobile-gba-screen"></canvas>
+      </div>
+
+      <!-- Tela Dupla (.nds) -->
+      <div id="m-nds-container" class="m-viewport m-viewport-nds hidden">
+        <canvas id="nds-screen-top" width="256" height="192" data-testid="mobile-nds-top"></canvas>
+        <canvas id="nds-screen-bottom" width="256" height="192" data-testid="mobile-nds-bottom"></canvas>
+      </div>
+
+      <!-- Empty State inline para carregar ROM ou Patch -->
+      <div id="m-empty-overlay" class="m-empty-overlay">
+        <div class="m-empty-card">
+          <img src="/assets/soulinker-logo-full.png" alt="SouLinker" class="m-empty-logo" />
+          <h1 id="m-empty-title">Pronto para jogar</h1>
+          <p id="m-empty-desc">Abra sua ROM local (.gba ou .nds). Nenhum arquivo comercial é distribuído com o aplicativo.</p>
+          <div class="m-empty-actions">
+            <button type="button" id="m-hero-rom-btn" class="m-btn m-btn-primary">Selecionar ROM (.gba / .nds)</button>
+            <button type="button" id="m-hero-patch-btn" class="m-btn m-btn-secondary">Aplicar Patch (.bps / .ips)</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Inputs ocultos -->
+      <input id="m-rom-input" type="file" accept=".gba,.nds" hidden />
+      <input id="m-patch-input" type="file" accept=".bps,.ips" hidden />
+      <input id="m-sav-input" type="file" accept=".sav,.dsv" hidden />
+    </section>
+
+    <!-- Controle Virtual Tátil (hitboxes >= 44px) -->
+    <section id="m-gamepad" class="m-gamepad" data-console="gba" aria-label="Controles virtuais">
+      <div class="m-shoulders">
+        <button type="button" class="m-pad-btn m-shoulder" data-touch-btn="L" aria-label="Botão L">L</button>
+        <div class="m-shoulder-center">
+          <span id="m-console-label" class="m-console-tag">32-BIT</span>
+        </div>
+        <button type="button" class="m-pad-btn m-shoulder" data-touch-btn="R" aria-label="Botão R">R</button>
+      </div>
+
+      <div class="m-pad-main">
+        <div class="m-dpad" data-touch-dpad aria-label="Direcional D-Pad">
+          <div class="m-dpad-arm m-dpad-up" data-dpad-arm="Up"></div>
+          <div class="m-dpad-arm m-dpad-down" data-dpad-arm="Down"></div>
+          <div class="m-dpad-arm m-dpad-left" data-dpad-arm="Left"></div>
+          <div class="m-dpad-arm m-dpad-right" data-dpad-arm="Right"></div>
+          <div class="m-dpad-center"></div>
+        </div>
+
+        <div class="m-face-cluster" aria-label="Botões de ação">
+          <button type="button" class="m-pad-btn m-face m-face-x" data-touch-btn="X" aria-label="Botão X">X</button>
+          <button type="button" class="m-pad-btn m-face m-face-y" data-touch-btn="Y" aria-label="Botão Y">Y</button>
+          <button type="button" class="m-pad-btn m-face m-face-b" data-touch-btn="B" aria-label="Botão B">B</button>
+          <button type="button" class="m-pad-btn m-face m-face-a" data-touch-btn="A" aria-label="Botão A">A</button>
+        </div>
+      </div>
+
+      <div class="m-meta-row">
+        <button type="button" class="m-pad-btn m-meta-btn" data-touch-btn="Select" aria-label="Select">SELECT</button>
+        <button type="button" class="m-pad-btn m-meta-btn" data-touch-btn="Start" aria-label="Start">START</button>
+      </div>
+    </section>
+  </main>
+
+  <!-- Backdrop das gavetas -->
+  <div id="m-sheet-backdrop" class="m-sheet-backdrop hidden" aria-hidden="true"></div>
+
+  <!-- Gaveta 1: Biblioteca (ROM, Patch, Saves, Shader, Som) -->
+  <section id="sheet-library" class="m-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-library-title">
+    <div class="m-sheet-handle" aria-hidden="true"></div>
+    <div class="m-sheet-header">
+      <h2 id="sheet-library-title">Biblioteca &amp; Saves</h2>
+      <button type="button" class="m-sheet-close" data-close-sheet aria-label="Fechar Biblioteca">✕</button>
+    </div>
+    <div class="m-sheet-body">
+      <div class="m-group">
+        <span class="m-group-label">Arquivos Locais</span>
+        <div class="m-btn-grid">
+          <button type="button" id="m-lib-rom-btn" class="m-btn m-btn-primary">Abrir ROM (.gba / .nds)</button>
+          <button type="button" id="m-lib-patch-btn" class="m-btn m-btn-secondary">Aplicar Patch (.bps / .ips)</button>
+        </div>
+        <p id="m-lib-status" class="m-helper-text">Nenhuma ROM carregada na sessão atual.</p>
+      </div>
+
+      <div class="m-group">
+        <span class="m-group-label">Progresso (.sav / .dsv)</span>
+        <div class="m-btn-row">
+          <button type="button" id="m-sav-import-btn" class="m-btn m-btn-secondary">Importar Save</button>
+          <button type="button" id="m-sav-export-btn" class="m-btn m-btn-secondary">Exportar Save</button>
+        </div>
+        <button type="button" id="m-sav-erase-btn" class="m-btn m-btn-danger">Apagar Save da ROM Atual</button>
+      </div>
+
+      <div class="m-group">
+        <label class="m-field" for="m-shader-select">
+          <span>Filtro de Vídeo (WebGL)</span>
+          <select id="m-shader-select" class="m-input"></select>
+        </label>
+
+        <label class="m-field" for="m-volume-range">
+          <span>Volume (<span id="m-volume-label">60%</span>)</span>
+          <input id="m-volume-range" type="range" min="0" max="100" step="1" value="60" />
+        </label>
+      </div>
+    </div>
+  </section>
+
+  <!-- Gaveta 2: Sala Co-op -->
+  <section id="sheet-coop" class="m-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-coop-title">
+    <div class="m-sheet-handle" aria-hidden="true"></div>
+    <div class="m-sheet-header">
+      <h2 id="sheet-coop-title">Sala Co-op</h2>
+      <button type="button" class="m-sheet-close" data-close-sheet aria-label="Fechar Co-op">✕</button>
+    </div>
+    <div class="m-sheet-body">
+      <div class="m-mode-switch">
+        <label class="m-switch-row">
+          <span>Modo Online Cooperativo</span>
+          <input id="m-online-toggle" type="checkbox" />
+        </label>
+        <p id="m-online-hint" class="m-helper-text">Desativado: jogue 100% offline sem conexão de rede.</p>
+      </div>
+
+      <div id="m-coop-forms" class="m-group">
+        <label class="m-field" for="m-player-name">
+          <span>Seu Nome</span>
+          <input id="m-player-name" type="text" class="m-input" value="Jogador" maxlength="20" />
+        </label>
+
+        <div class="m-btn-row">
+          <button type="button" id="m-create-room-btn" class="m-btn m-btn-primary">Criar Sala</button>
+          <button type="button" id="m-copy-room-btn" class="m-btn m-btn-secondary" disabled>Copiar Código</button>
+        </div>
+
+        <form id="m-join-form" class="m-join-form">
+          <label class="m-field" for="m-room-code-input">
+            <span>Entrar com Código</span>
+            <input id="m-room-code-input" type="text" class="m-input m-mono" placeholder="Ex.: SL3-AB12-CD34" maxlength="32" autocomplete="off" />
+          </label>
+          <button type="submit" class="m-btn m-btn-mint">Entrar na Sala</button>
+        </form>
+      </div>
+
+      <div class="m-group">
+        <span class="m-group-label">Jogadores na Sala</span>
+        <ul id="m-players-list" class="m-players-list">
+          <li class="m-player-empty">Nenhuma sala conectada.</li>
+        </ul>
+      </div>
+    </div>
+  </section>
+
+  <!-- Gaveta 3: Ajustes -->
+  <section id="sheet-settings" class="m-sheet hidden" role="dialog" aria-modal="true" aria-labelledby="sheet-settings-title">
+    <div class="m-sheet-handle" aria-hidden="true"></div>
+    <div class="m-sheet-header">
+      <h2 id="sheet-settings-title">Ajustes do App</h2>
+      <button type="button" class="m-sheet-close" data-close-sheet aria-label="Fechar Ajustes">✕</button>
+    </div>
+    <div class="m-sheet-body">
+      <div class="m-group">
+        <label class="m-field" for="m-server-url">
+          <span>Servidor Multiplayer (WebSocket / HTTPS)</span>
+          <input id="m-server-url" type="url" class="m-input m-mono" placeholder="Deixe vazio para usar o servidor atual" />
+        </label>
+        <button type="button" id="m-save-server-btn" class="m-btn m-btn-secondary">Salvar Endereço do Servidor</button>
+      </div>
+
+      <div class="m-group">
+        <label class="m-switch-row">
+          <span>Exibir controles virtuais na tela</span>
+          <input id="m-gamepad-toggle" type="checkbox" checked />
+        </label>
+      </div>
+
+      <div class="m-group">
+        <button type="button" class="m-btn m-btn-mint hidden" data-pwa-install-btn>Instalar App na Tela Inicial</button>
+      </div>
+
+      <div class="m-group m-legal-links">
+        <a href="/privacy.html" class="m-link-card">
+          <strong>Política de Privacidade</strong>
+          <span>Execução local e dados efêmeros</span>
+        </a>
+        <a href="/legal.html" class="m-link-card">
+          <strong>Licenças &amp; Aviso Legal</strong>
+          <span>Código aberto (MPL-2.0, GPLv2, MIT)</span>
+        </a>
+      </div>
+    </div>
+  </section>
+
+  <!-- Toast discreto -->
+  <div id="m-toast" class="m-toast hidden" role="status" aria-live="polite"></div>
+
+  <!-- Navegação inferior fixa (54px) -->
+  <nav class="m-dock" aria-label="Navegação do aplicativo">
+    <button type="button" class="m-dock-btn active" data-dock-tab="play" aria-current="page">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <rect x="2" y="6" width="20" height="12" rx="3" />
+        <path d="M6 12h4M8 10v4" stroke-linecap="round" />
+        <circle cx="16.5" cy="11" r="1" fill="currentColor" />
+        <circle cx="18.5" cy="13" r="1" fill="currentColor" />
+      </svg>
+      <span>Jogar</span>
+    </button>
+    <button type="button" class="m-dock-btn" data-dock-tab="library">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <path d="M4 5h16v14H4z" />
+        <path d="M8 9h8M8 13h5" stroke-linecap="round" />
+      </svg>
+      <span>Biblioteca</span>
+    </button>
+    <button type="button" class="m-dock-btn" data-dock-tab="coop">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="9" cy="8" r="3" />
+        <circle cx="16" cy="9" r="2.5" />
+        <path d="M3 19c0-3 2.5-5 6-5s6 2 6 5" stroke-linecap="round" />
+        <path d="M15 14c2.8.3 5 2 5 5" stroke-linecap="round" />
+      </svg>
+      <span>Co-op</span>
+    </button>
+    <button type="button" class="m-dock-btn" data-dock-tab="settings">
+      <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true">
+        <circle cx="12" cy="12" r="3" />
+        <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z" />
+      </svg>
+      <span>Ajustes</span>
+    </button>
+  </nav>
+
+  <script type="module" src="/js/utils/pwa-client.js"></script>
+  <script type="module" src="/mobile/mobile.js"></script>
+</body>
+</html>

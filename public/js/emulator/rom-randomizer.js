@@ -169,9 +169,14 @@ function buildGen3Pool(banLegendaries) {
 
 function buildGen5Pool(banLegendaries, onlyCataloged = false) {
   const pool = [];
-  const sourceIds = onlyCataloged
-    ? Object.keys(GEN5_SPECIES_NAMES).map(Number).sort((a, b) => a - b)
-    : Array.from({ length: 649 }, (_, i) => i + 1);
+  const catalogedIds = Object.keys(GEN5_SPECIES_NAMES)
+    .map(Number)
+    .filter((n) => n >= 1 && n <= 649)
+    .sort((a, b) => a - b);
+  const sourceIds =
+    onlyCataloged && catalogedIds.length > 0
+      ? catalogedIds
+      : Array.from({ length: 649 }, (_, i) => i + 1);
 
   for (const natId of sourceIds) {
     if (natId < 1 || natId > 649) continue;

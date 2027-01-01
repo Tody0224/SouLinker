@@ -1925,29 +1925,38 @@ export class MgbaBridge {
     }
   }
 
+  readCurrentSaveBytes() {
+    if (this.mode !== 'WASM' || !this.module || !this.module.FS) return null;
+    try {
+      const savName = (this.romName || 'soulinker_rom.gba').replace(/\.(gba|gbc|gb)$/i, '.sav');
+      const slotPath = `/data/saves/link_p${this.linkLocalSlot === 2 ? 2 : 1}.sav`;
+      const candidates = this.linkCableActive
+        ? [slotPath, '/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`]
+        : ['/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`];
+      for (const p of candidates) {
+        try {
+          const data = this.module.FS.readFile(p);
+          if (data && data.length > 0) {
+            return { savName, bytes: new Uint8Array(data) };
+          }
+        } catch {}
+      }
+    } catch {}
+    return null;
+  }
+
   exportSaveFile() {
-    if (this.mode === 'WASM' && this.module && this.module.FS) {
+    const current = this.readCurrentSaveBytes();
+    if (current && current.bytes.length > 0) {
       try {
-        const savName = (this.romName || 'pokemon_emerald.gba').replace(/\.(gba|gbc|gb)$/i, '.sav');
-        const slotPath = `/data/saves/link_p${this.linkLocalSlot === 2 ? 2 : 1}.sav`;
-        const candidates = this.linkCableActive
-          ? [slotPath, '/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`]
-          : ['/data/saves/active_rom.sav', `/data/saves/${savName}`, `/roms/${savName}`];
-        for (const p of candidates) {
-          try {
-            const data = this.module.FS.readFile(p);
-            if (data && data.length > 0) {
-              const blob = new Blob([data], { type: 'application/octet-stream' });
-              const url = URL.createObjectURL(blob);
-              const a = document.createElement('a');
-              a.href = url;
-              a.download = savName;
-              a.click();
-              URL.revokeObjectURL(url);
-              return true;
-            }
-          } catch {}
-        }
+        const blob = new Blob([current.bytes], { type: 'application/octet-stream' });
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = current.savName;
+        a.click();
+        URL.revokeObjectURL(url);
+        return true;
       } catch (err) {
         console.warn('[mGBA Bridge] Erro ao exportar .sav:', err);
       }

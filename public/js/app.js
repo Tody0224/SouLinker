@@ -1,8 +1,16 @@
-import { getRoutesForGame, getSpeciesName, mapCoordsToRouteId } from './data/routes-gen3.js';
+import {
+  clearGen3CustomPack,
+  getRoutesForGame,
+  getSpeciesName,
+  mapCoordsToRouteId,
+  registerGen3CustomPack
+} from './data/routes-gen3.js';
 import {
   FIRERED_SECTION_ITEMS,
+  clearRadarDataPack,
   formatRelativeItemPosition,
-  getFireRedLocationItems
+  getFireRedLocationItems,
+  importRadarDataPack
 } from './data/firered-map-items.js';
 import {
   buildGen5SpriteSvg,
@@ -21,13 +29,14 @@ import {
   decodeBase64Bytes,
   encodeBase64Bytes
 } from './emulator/soulinker-net-bridge.js';
-import { applyBpsPatch, crc32 } from './emulator/bps-patcher.js';
+import { applyUniversalPatch } from './emulator/bps-patcher.js';
 import { NDS_BUTTON_LIST, NdsBridge } from './emulator/nds-bridge.js';
 import { Gen3MemoryMonitor } from './emulator/gen3-memory.js';
 import { Gen5MemoryMonitor } from './emulator/gen5-memory.js';
 import { Gen3RomCatalog, buildFallbackSpriteSvg, isQuetzalRom } from './emulator/gen3-rom-parser.js';
 import { CoopOverworldOverlay } from './emulator/coop-overlay.js';
 import { TouchGamepadController } from './emulator/touch-gamepad.js';
+import { GamepadController } from './emulator/gamepad-controller.js';
 import { applyDisplayShader } from './emulator/display-shader.js';
 import {
   buildRandomizedGen5Routes,
@@ -56,20 +65,20 @@ const STORAGE_MY_ROOMS_KEY = 'sl_my_rooms_v1';
 
 const CONSOLE_CARTRIDGES = {
   gba: [
-    { value: 'emerald', label: 'Pokémon Emerald (Hoenn)' },
-    { value: 'firered', label: 'Pokémon FireRed / LeafGreen (Kanto)' }
+    { value: 'emerald', label: 'Perfil 32-bit A (Padrão)' },
+    { value: 'firered', label: 'Perfil 32-bit B (Co-op / Link)' }
   ],
   nds: [
-    { value: 'bw', label: 'Pokémon Black / White (Unova)' },
-    { value: 'b2w2', label: 'Pokémon Black 2 / White 2 (Unova)' }
+    { value: 'bw', label: 'Perfil Tela Dupla A' },
+    { value: 'b2w2', label: 'Perfil Tela Dupla B' }
   ]
 };
 
 const GAME_VERSION_LABELS = {
-  emerald: 'Emerald',
-  firered: 'FireRed',
-  bw: 'Black / White',
-  b2w2: 'Black 2 / White 2'
+  emerald: 'Perfil 32-bit A',
+  firered: 'Perfil 32-bit B',
+  bw: 'Tela Dupla A',
+  b2w2: 'Tela Dupla B'
 };
 
 function isCoopFormatId(fmt) {
@@ -78,13 +87,13 @@ function isCoopFormatId(fmt) {
 
 const RULE_LABELS = [
   { key: 'forceSetMode', title: 'Modo SET Obrigatório', desc: 'Mantém o estilo de batalha em SET automaticamente.' },
-  { key: 'noItemsInBattle', title: 'Sem Itens da Mochila em Batalha', desc: 'Monitora itens da mochila em combate (Pokébolas e held items liberados).' },
-  { key: 'permadeathSyncRelease', title: 'Morte = Release no Soul Link', desc: 'HP zerado exige Release de todos os Pokémon vinculados naquela rota.' },
-  { key: 'autoRelease', defaultValue: false, title: 'Release Automático (Você e Dupla)', desc: 'Quando um Pokémon morre, libera automaticamente o seu e o vinculado da dupla.' },
-  { key: 'resetSaveOnDefeat', defaultValue: false, title: 'Derrota = Reset Automático do Save', desc: 'Se todos os Pokémon da equipe desmaiarem em batalha, apaga o save e reinicia o jogo automaticamente.' },
+  { key: 'noItemsInBattle', title: 'Sem Itens da Mochila em Batalha', desc: 'Monitora itens da mochila em combate (itens equipados liberados).' },
+  { key: 'permadeathSyncRelease', title: 'Morte = Release Vinculado', desc: 'HP zerado exige Release de todos os companheiros vinculados naquela área.' },
+  { key: 'autoRelease', defaultValue: false, title: 'Release Automático (Você e Dupla)', desc: 'Quando um companheiro morre, libera automaticamente o seu e o vinculado da dupla.' },
+  { key: 'resetSaveOnDefeat', defaultValue: false, title: 'Derrota = Reset Automático do Save', desc: 'Se toda a equipe desmaiar em batalha, apaga o save e reinicia o jogo automaticamente.' },
   { key: 'syncNicknames', title: 'Apelidos Sincronizados', desc: 'Replica automaticamente o apelido entre parceiros vinculados.', coopDesc: 'Replica automaticamente o apelido entre os jogadores da sala.' },
-  { key: 'firstEncounterOnly', title: '1º Encontro por Rota', desc: 'Falhar na captura bloqueia a rota para o time inteiro.', coopDesc: 'Falhar na captura bloqueia a rota para toda a dupla.' },
-  { key: 'dupesClause', title: 'Dupes Clause (Sem Repetidos)', desc: 'Sinaliza espécies repetidas dentro do mesmo time.', coopDesc: 'Sinaliza espécies repetidas dentro da sala.' }
+  { key: 'firstEncounterOnly', title: '1º Encontro por Área', desc: 'Falhar na captura bloqueia a área para o time inteiro.', coopDesc: 'Falhar na captura bloqueia a área para toda a dupla.' },
+  { key: 'dupesClause', title: 'Sem Repetidos', desc: 'Sinaliza espécies repetidas dentro do mesmo time.', coopDesc: 'Sinaliza espécies repetidas dentro da sala.' }
 ];
 
 function escapeHtml(text) {
@@ -212,7 +221,7 @@ class SoulLinkApp {
     this._editFormDirty = false;
     this._editSaveTimer = null;
 
-    // Fallback offline silencioso caso algum sprite /api/sprite/:id não possa ser carregado
+    // Fallback offline silencioso para sprites extraídos localmente da ROM
     document.addEventListener(
       'error',
       (e) => {
@@ -545,7 +554,7 @@ class SoulLinkApp {
           this.renderRightPanel();
           this._syncLocalRawPartyToServer();
           this._syncLocalStoryProgressToServer();
-          this.showToast('FireRed Co-op (SLNET) detectado! Sincronia nativa PokeMMO ativa.', 'info');
+          this.showToast('Protocolo Co-op (SLNET) detectado! Sincronia em tempo real ativa.', 'info');
         }
       }
     });
@@ -553,6 +562,9 @@ class SoulLinkApp {
     this._pollRamTimer = setInterval(() => this.pollRam(), 750);
     this._pollPoseTimer = setInterval(() => this.pollCoopPose(), 100);
     this._pollSlNetTimer = setInterval(() => this.tickSlNetBridge(), 16);
+
+    this._initGamepadController();
+    this._initDesktopIntegration();
 
     window.addEventListener('pagehide', () => this.dispose());
   }
@@ -747,10 +759,16 @@ class SoulLinkApp {
       clearInterval(this._pollSlNetTimer);
       this._pollSlNetTimer = null;
     }
+    if (this._desktopSaveSyncTimer) {
+      clearInterval(this._desktopSaveSyncTimer);
+      this._desktopSaveSyncTimer = null;
+    }
+    this._syncCurrentSaveToDesktopFolder({ silent: true });
     this._cleanupGbaCoopBattleLocal({ restoreParty: true, notify: false });
     this._stopStoryCoopStream({ notify: false });
     this.handleCoopReleaseAll();
     this.touchGamepad?.dispose();
+    this.gamepadController?.dispose();
     this.coopOverlay?.stop();
     try { this._tabChannel?.close(); } catch {}
     this._tabChannel = null;
@@ -758,6 +776,106 @@ class SoulLinkApp {
     this.ndsBridge?.dispose();
     this.romCatalog?.dispose();
     this.partnerStates.clear();
+  }
+
+  _initGamepadController() {
+    const updateStatusText = (id) => {
+      const note = document.getElementById('gamepad-status-note');
+      if (!note) return;
+      note.textContent = id
+        ? `Controle USB/Bluetooth ativo: ${id}`
+        : 'Controle USB/Bluetooth: nenhum conectado (conecte qualquer gamepad para jogar automaticamente).';
+    };
+
+    this.gamepadController = new GamepadController({
+      onPress: (btn) => {
+        if (!this.romLoaded) return;
+        const bridge = this.getActiveBridge();
+        if (bridge && typeof bridge.pressButton === 'function') {
+          bridge.pressButton(btn);
+        }
+      },
+      onRelease: (btn) => {
+        const bridge = this.getActiveBridge();
+        if (bridge && typeof bridge.releaseButton === 'function') {
+          bridge.releaseButton(btn);
+        }
+      },
+      onFastForwardChange: (active) => {
+        if (!this.romLoaded) return;
+        const bridge = this.getActiveBridge();
+        if (bridge && typeof bridge.setFastForward === 'function') {
+          bridge.setFastForward(active ? 3 : 1);
+        }
+      },
+      onConnectionChange: ({ connected, id }) => {
+        updateStatusText(connected ? id : '');
+        this.showToast(
+          connected ? `Controle conectado: ${id}` : 'Controle desconectado.',
+          'info'
+        );
+      }
+    });
+
+    updateStatusText(this.gamepadController.getActiveGamepadName());
+  }
+
+  _initDesktopIntegration() {
+    const api = typeof window !== 'undefined' ? window.soulinkerDesktop : null;
+    if (!api) return;
+
+    const openSavesBtn = document.getElementById('desktop-open-saves-btn');
+    const fullscreenBtn = document.getElementById('desktop-fullscreen-btn');
+    openSavesBtn?.classList.remove('hidden');
+    fullscreenBtn?.classList.remove('hidden');
+
+    openSavesBtn?.addEventListener('click', async () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      try {
+        await api.openSavesFolder();
+      } catch {
+        this.showToast('Não foi possível abrir a pasta de saves.', 'warning');
+      }
+    });
+
+    fullscreenBtn?.addEventListener('click', async () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      try {
+        await api.toggleFullscreen();
+      } catch {}
+    });
+
+    window.addEventListener('keydown', (e) => {
+      if (e.key === 'F11') {
+        e.preventDefault();
+        api.toggleFullscreen?.().catch?.(() => {});
+      }
+    });
+
+    this._lastDesktopSaveDigest = '';
+    this._desktopSaveSyncTimer = setInterval(() => {
+      this._syncCurrentSaveToDesktopFolder({ silent: true });
+    }, 15000);
+  }
+
+  async _syncCurrentSaveToDesktopFolder({ silent = true } = {}) {
+    const api = typeof window !== 'undefined' ? window.soulinkerDesktop : null;
+    if (!api || !this.romLoaded || this.isNdsMode()) return false;
+    try {
+      const current = this.bridge?.readCurrentSaveBytes?.();
+      if (!current || !current.bytes?.length) return false;
+      const digest = `${current.savName}:${current.bytes.length}:${current.bytes[0]}:${current.bytes[current.bytes.length - 1]}`;
+      if (silent && digest === this._lastDesktopSaveDigest) return false;
+      const res = await api.writeSaveFile(current.savName, Array.from(current.bytes));
+      if (res?.ok) {
+        this._lastDesktopSaveDigest = digest;
+        if (!silent) {
+          this.showToast(`Save sincronizado na pasta local (${current.savName}).`, 'info');
+        }
+        return true;
+      }
+    } catch {}
+    return false;
   }
 
   isMobileViewport() {
@@ -929,7 +1047,7 @@ class SoulLinkApp {
     if (statusPill) {
       if (isNds) {
         statusPill.textContent = this.ndsRomLoaded
-          ? (this.ndsBridge?.romHeader?.gameName || this.ndsBridge?.romName?.replace(/\.nds$/i, '') || 'Nintendo DS')
+          ? (this.ndsBridge?.romHeader?.gameName || this.ndsBridge?.romName?.replace(/\.nds$/i, '') || 'Dual-Screen')
           : 'Nenhum jogo';
       } else if (!this.romLoaded) {
         statusPill.textContent = 'Nenhum jogo';
@@ -1444,7 +1562,7 @@ class SoulLinkApp {
     const me = this.getMe();
     const isHost = Boolean(me?.isHost);
     const roomConsole = room.console || (isNdsGameVersion(room.gameVersion) ? 'nds' : 'gba');
-    const consoleLabel = roomConsole === 'nds' ? 'Nintendo DS' : 'Game Boy Advance';
+    const consoleLabel = roomConsole === 'nds' ? 'Portátil Dual-Screen' : 'Portátil 32-bit';
     const gameLabel = GAME_VERSION_LABELS[room.gameVersion] || room.gameVersion;
     const fixedCode = room.roomCode || room.displayName || '';
 
@@ -1629,9 +1747,8 @@ class SoulLinkApp {
   getSpriteUrl(speciesId, label = '') {
     const id = Number(speciesId);
     if (!Number.isInteger(id) || id <= 0) return '';
-    const hasProxyId = id >= 1 && id <= 1025;
     if (this.isNdsMode()) {
-      return hasProxyId ? `/api/sprite/${id}` : buildGen5SpriteSvg(id, label || getGen5SpeciesName(id));
+      return buildGen5SpriteSvg(id, label || getGen5SpeciesName(id));
     }
     if (this.romCatalog) {
       const romSprite = this.romCatalog.getSpriteDataUrl(id);
@@ -1640,7 +1757,7 @@ class SoulLinkApp {
       }
     }
     const fallbackLabel = label || (this.romCatalog ? this.romCatalog.getSpeciesName(id) : getSpeciesName(id));
-    return hasProxyId ? `/api/sprite/${id}` : buildFallbackSpriteSvg(id, fallbackLabel);
+    return buildFallbackSpriteSvg(id, fallbackLabel);
   }
 
   renderSpriteImg(speciesId, label = '', className = '', alt = '') {
@@ -1668,14 +1785,7 @@ class SoulLinkApp {
     const idNum = Number(routeId);
     const map = this.getRouteNameMap(this.getActiveGameVersion());
     if (map.has(idNum)) return map.get(idNum);
-    const extraKantoTowns = {
-      90: 'Pewter City',
-      92: 'Lavender Town',
-      95: 'Saffron City',
-      98: 'Indigo Plateau'
-    };
-    if (extraKantoTowns[idNum]) return extraKantoTowns[idNum];
-    return `Rota #${routeId}`;
+    return `Área #${routeId}`;
   }
 
   getPoseLocationName(pose) {
@@ -1931,12 +2041,25 @@ class SoulLinkApp {
       const isNds = this.isNdsMode();
       const titleEl = document.getElementById('controls-modal-title');
       if (titleEl) {
-        titleEl.textContent = isNds ? 'Configurar Controles Nintendo DS' : 'Configurar Controles GBA';
+        titleEl.textContent = isNds ? 'Configurar Controles (Tela Dupla)' : 'Configurar Controles (32-bit)';
       }
       document.getElementById('ff-mode-row')?.classList.toggle('hidden', isNds);
       ffBehaviorSelect.value = this.bridge.fastForwardMode;
       this.renderKeymapModal();
       controlsModal.classList.remove('hidden');
+    });
+
+    const patchFileInput = document.getElementById('patch-file-input');
+    const triggerPatchPicker = () => {
+      document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
+      patchFileInput?.click();
+    };
+    document.getElementById('apply-patch-btn')?.addEventListener('click', triggerPatchPicker);
+    document.getElementById('overlay-patch-btn')?.addEventListener('click', triggerPatchPicker);
+    patchFileInput?.addEventListener('change', async (e) => {
+      const file = e.target.files?.[0];
+      e.target.value = '';
+      if (file) await this.applyUserPatchFile(file);
     });
 
     const toolsBtn = document.getElementById('tools-menu-btn');
@@ -2269,6 +2392,7 @@ class SoulLinkApp {
       if (!ok) {
         this.showToast('Nenhum save disponível ainda.', 'warning');
       } else {
+        this._syncCurrentSaveToDesktopFolder({ silent: true });
         this.showToast('Save exportado.', 'info');
       }
     });
@@ -2293,7 +2417,7 @@ class SoulLinkApp {
 
     document.getElementById('erase-save-btn')?.addEventListener('click', () => {
       document.getElementById('tools-dropdown-menu')?.classList.add('hidden');
-      const sysLabel = this.isNdsMode() ? 'Nintendo DS' : 'GBA';
+      const sysLabel = this.isNdsMode() ? 'Dual-Screen' : '32-bit';
       this.openConfirmModal({
         title: `Apagar save da ROM (${sysLabel})?`,
         message:
@@ -2508,6 +2632,7 @@ class SoulLinkApp {
         this.bridge.cachedIwramBase = null;
         const summary = this.romCatalog.getSummary();
         romTitle = summary.gameName || romTitle;
+        this._applyRomCatalogToWorldData(this.romCatalog, romTitle);
         this.bridge.preferredGameVersion = summary.gameVersion;
         this.monitor.setGameVersion(summary.gameVersion);
         this.monitor.appliedInitialSetDefault = false;
@@ -2521,6 +2646,7 @@ class SoulLinkApp {
       } catch {
         this.romCatalog = null;
         this.monitor.setRomCatalog(null);
+        this._applyRomCatalogToWorldData(null, romTitle);
         if (statusPill) statusPill.textContent = romTitle;
         if (sourceCaption) {
           sourceCaption.textContent = '';
@@ -2530,6 +2656,7 @@ class SoulLinkApp {
     } else {
       this.romCatalog = null;
       this.monitor.setRomCatalog(null);
+      this._applyRomCatalogToWorldData(null, romTitle);
       if (statusPill) statusPill.textContent = romTitle;
       if (sourceCaption) {
         sourceCaption.textContent = '';
@@ -2550,7 +2677,7 @@ class SoulLinkApp {
     if (info.randomizerResult?.applied) {
       if (sourceCaption) {
         sourceCaption.textContent = isSlNetRom
-          ? `FireRed Co-op · Randomizer ${info.randomizerResult.seed}`
+          ? `Co-op SLNET · Randomizer ${info.randomizerResult.seed}`
           : `Randomizer · ${info.randomizerResult.seed}`;
         sourceCaption.classList.remove('hidden');
       }
@@ -2570,7 +2697,7 @@ class SoulLinkApp {
       );
     } else if (isSlNetRom) {
       if (sourceCaption) {
-        sourceCaption.textContent = 'FireRed Co-op · SLNET';
+        sourceCaption.textContent = 'Co-op · SLNET';
         sourceCaption.classList.remove('hidden');
       }
     } else if (this.room?.randomizer?.enabled && info.randomizerResult && !info.randomizerResult.applied) {
@@ -2921,24 +3048,20 @@ class SoulLinkApp {
         ndsOverlay?.classList.remove('hidden');
       }
     } else {
-      if (ndsTitle) ndsTitle.textContent = 'Carregar ROM de Pokémon (.nds)';
+      if (ndsTitle) ndsTitle.textContent = this.t('loadNdsRomTitle');
       if (ndsDesc) {
         ndsDesc.textContent = this.isStoryCoopHost()
           ? 'Carregue sua ROM .nds para iniciar o Save Único com Batalhas em Dupla ao vivo para sua dupla.'
-          : 'Escolha seu arquivo .nds (Black, White, Black 2 ou White 2) para jogar com duas telas e toque.';
+          : this.t('loadNdsRomDesc');
       }
       ndsBtn?.classList.remove('hidden');
     }
 
     if (gbaTitle) {
-      gbaTitle.textContent = this.isRoomCoop()
-        ? 'FireRed Co-op · SLNET (.gba)'
-        : this.t('loadGbaRomTitle');
+      gbaTitle.textContent = this.t('loadGbaRomTitle');
     }
     if (gbaDesc) {
-      if (this.isRoomCoop()) {
-        gbaDesc.textContent = this.t('loadFireRedCoopDesc');
-      } else if (this.room?.gameVersion === 'firered') {
+      if (this.isRoomCoop() || this.room?.gameVersion === 'firered') {
         gbaDesc.textContent = this.t('loadFireRedCoopDesc');
       } else if (this.room?.gameVersion === 'emerald') {
         gbaDesc.textContent = this.t('loadEmeraldDesc');
@@ -3211,13 +3334,13 @@ class SoulLinkApp {
       const isMine = mySlot === 0;
       banner.classList.add(isMine ? 'turn-my' : 'turn-partner', isMine ? 'is-my-turn' : 'is-partner-turn');
       banner.textContent = isMine
-        ? 'Sua vez · Pokémon da Esquerda'
+        ? 'Sua vez · Slot da Esquerda'
         : `Vez de ${leftName} · Esquerda`;
     } else if (slot === 1) {
       const isMine = mySlot === 1;
       banner.classList.add(isMine ? 'turn-my' : 'turn-partner', isMine ? 'is-my-turn' : 'is-partner-turn');
       banner.textContent = isMine
-        ? 'Sua vez · Pokémon da Direita'
+        ? 'Sua vez · Slot da Direita'
         : `Vez de ${rightName} · Direita`;
     } else {
       banner.classList.add('turn-shared');
@@ -3250,7 +3373,7 @@ class SoulLinkApp {
         armBtn.disabled = !hasPartnerTeam;
         armBtn.title = hasPartnerTeam
           ? 'Combinar sua equipe com a do parceiro para lutar 2v2 (Atalho: F2)'
-          : 'Aguardando o parceiro carregar o jogo com Pokémon na equipe';
+          : 'Aguardando o parceiro carregar o jogo com membros na equipe';
       }
     }
 
@@ -3292,13 +3415,13 @@ class SoulLinkApp {
     }
     if (this._coopBattleActiveAsLeader || this._coopBattleActiveAsPartner) return false;
     if (!this.partnerRawParty?.slots?.length) {
-      this.showToast('Aguarde seu parceiro entrar no jogo com Pokémon na equipe.', 'warning');
+      this.showToast('Aguarde seu parceiro entrar no jogo com membros na equipe.', 'warning');
       return false;
     }
 
     const rawLocal = this.monitor.readRawParty();
     if (!rawLocal?.slots?.length) {
-      this.showToast('Entre no jogo com pelo menos 1 Pokémon na equipe antes de armar a dupla.', 'warning');
+      this.showToast('Entre no jogo com pelo menos 1 membro na equipe antes de armar a dupla.', 'warning');
       return false;
     }
 
@@ -3697,7 +3820,7 @@ class SoulLinkApp {
     this.updateCoopHudStatus();
     this.renderRightPanel();
     this.showToast(
-      `Batalha em Dupla 2v2 iniciada com ${msg.leaderName}! Você controla o Pokémon da ${mySideLabel}.`,
+      `Batalha em Dupla 2v2 iniciada com ${msg.leaderName}! Você controla o slot da ${mySideLabel}.`,
       'info'
     );
   }
@@ -3771,7 +3894,7 @@ class SoulLinkApp {
       this.showToast('Batalha em Dupla encerrada pelo parceiro. Seu jogo foi retomado.', 'warning');
     } else if (applied > 0) {
       this.showToast(
-        `Batalha 2v2 concluída! ${applied} Pokémon atualizado(s) no seu save com o EXP e HP da luta.`,
+        `Batalha 2v2 concluída! ${applied} membro(s) atualizado(s) no seu save com o EXP e HP da luta.`,
         'info'
       );
     } else {
@@ -4270,7 +4393,7 @@ class SoulLinkApp {
 
   _sendLinkCableReady({ silent = false } = {}) {
     if (!this.romLoaded || !this.bridge.isReady()) {
-      if (!silent) this.showToast('Carregue sua ROM do Pokémon Quetzal primeiro.', 'warning');
+      if (!silent) this.showToast('Carregue sua ROM 32-bit compatível primeiro.', 'warning');
       return;
     }
     if (!this.socket?.connected || !this.room) {
@@ -4315,7 +4438,7 @@ class SoulLinkApp {
     }
 
     if (!this.romLoaded || !this.bridge.isReady()) {
-      this.showToast('Carregue sua ROM do Pokémon Quetzal primeiro.', 'warning');
+      this.showToast('Carregue sua ROM 32-bit compatível primeiro.', 'warning');
       return;
     }
     if (!this.bridge.isLinkCableSupported()) {
@@ -4512,13 +4635,13 @@ class SoulLinkApp {
       return;
     }
     if (!this.romLoaded || !this.bridge._lastRomBytes) {
-      this.showToast('Carregue sua ROM do Pokémon Quetzal (.gba) primeiro.', 'warning');
+      this.showToast('Carregue sua ROM 32-bit (.gba) primeiro.', 'warning');
       return;
     }
 
     const hostSaveBytes = this.bridge.readLocalSaveBytes();
     const saveBase64 = hostSaveBytes ? uint8ToBase64(hostSaveBytes) : '';
-    const romTitle = this.romCatalog?.header?.gameName || this.bridge.romName || 'Pokémon Quetzal';
+    const romTitle = this.romCatalog?.header?.gameName || this.bridge.romName || 'ROM Link 4P';
 
     this.socket.send({
       type: 'LINK4_START',
@@ -4602,7 +4725,7 @@ class SoulLinkApp {
     try {
       await this.link4Host.start({
         sessionId: msg.sessionId,
-        romTitle: msg.romTitle || this.bridge.romName || 'Pokémon Quetzal',
+        romTitle: msg.romTitle || this.bridge.romName || 'ROM Link 4P',
         romBytes: this.bridge._lastRomBytes,
         slots: msg.slots || [],
         canvas: freshCanvas,
@@ -4656,7 +4779,7 @@ class SoulLinkApp {
     this.link4Guest.start({
       sessionId: msg.sessionId,
       roomId: this.room?.id || '',
-      romTitle: msg.romTitle || 'Pokémon Quetzal',
+      romTitle: msg.romTitle || 'ROM Link 4P',
       yourSlot: msg.yourSlot || 2,
       hostPlayerId: msg.hostPlayerId || '',
       canvas: freshCanvas,
@@ -4788,7 +4911,7 @@ class SoulLinkApp {
       const cleanBytes = this.bridge.getCleanRomBytes();
       if (!cleanBytes) return;
       if (isQuetzalRom(cleanBytes, this.bridge.romName || '')) {
-        this.showToast('Pokémon Quetzal usa o próprio Randomizer interno.', 'info');
+        this.showToast('Esta ROM utiliza seu próprio Randomizer interno.', 'info');
         return;
       }
 
@@ -4820,6 +4943,7 @@ class SoulLinkApp {
           }
           this.monitor.setRomCatalog(this.romCatalog);
           const summary = this.romCatalog.getSummary();
+          this._applyRomCatalogToWorldData(this.romCatalog, summary.gameName || info.romName || 'ROM Local');
           isSlNetRom = Boolean(summary.isFireRedSlNet || this.bridge.isFireRedSlNet);
           const effectiveVersion = isSlNetRom ? 'firered_slnet' : summary.gameVersion;
           this.bridge.preferredGameVersion = effectiveVersion;
@@ -4834,7 +4958,7 @@ class SoulLinkApp {
       if (randResult?.applied) {
         if (sourceCaption) {
           sourceCaption.textContent = isSlNetRom
-            ? `FireRed Co-op · Randomizer ${randResult.seed}`
+            ? `Co-op SLNET · Randomizer ${randResult.seed}`
             : `Randomizer · ${randResult.seed}`;
           sourceCaption.classList.remove('hidden');
         }
@@ -4842,7 +4966,7 @@ class SoulLinkApp {
       } else if (!randCfg.enabled) {
         if (sourceCaption) {
           if (isSlNetRom) {
-            sourceCaption.textContent = 'FireRed Co-op · SLNET';
+            sourceCaption.textContent = 'Co-op · SLNET';
             sourceCaption.classList.remove('hidden');
           } else {
             sourceCaption.textContent = '';
@@ -4851,7 +4975,7 @@ class SoulLinkApp {
         }
         this.showToast(
           isSlNetRom
-            ? 'Randomizer desativado — FireRed Co-op restaurado mantendo seu save.'
+            ? 'Randomizer desativado — ROM Co-op SLNET restaurada mantendo seu save.'
             : 'Randomizer desativado — ROM original restaurada mantendo seu save.',
           'info'
         );
@@ -5026,7 +5150,7 @@ class SoulLinkApp {
       }
       if (result.reason === 'LAST_PARTY_MON') {
         this.showToast(
-          `Release automático (${cmd.routeName}): ${result.pokemon.nickname || result.pokemon.speciesName} é o único Pokémon da equipe. Capture ou retire outro para liberá-lo manualmente.`,
+          `Release automático (${cmd.routeName}): ${result.pokemon.nickname || result.pokemon.speciesName} é o único membro da equipe. Capture ou retire outro para liberá-lo manualmente.`,
           'danger'
         );
         return true;
@@ -5066,7 +5190,7 @@ class SoulLinkApp {
     }
 
     this.showToast(
-      `Morte no Soul Link (${cmd.routeName}): ${cmd.victimName} de ${cmd.causedBy} foi nocauteado. Faça o Release do Pokémon vinculado.`,
+      `Morte no Soul Link (${cmd.routeName}): ${cmd.victimName} de ${cmd.causedBy} foi nocauteado. Faça o Release do membro vinculado.`,
       'danger'
     );
   }
@@ -5152,10 +5276,10 @@ class SoulLinkApp {
       return `
         <div class="rom-encounters-section">
           <div class="encounters-header-row">
-            <span class="encounters-title">Pokémon Quetzal</span>
+            <span class="encounters-title">ROM 32-bit Expandida</span>
             <span class="encounters-origin">RAM ao vivo</span>
           </div>
-          <div class="encounters-spoiler-note">Compatível com Gen 1–9 e Randomizer interno do save: seus Pokémon são registrados automaticamente na rota assim que entram na equipe.</div>
+          <div class="encounters-spoiler-note">Compatível com tabelas expandidas e randomizer interno do save: sua equipe é registrada automaticamente na área ao entrar no grupo.</div>
         </div>
       `;
     }
@@ -5701,7 +5825,7 @@ class SoulLinkApp {
                         : ''
                     }
                   </div>`
-                : `<p class="story-coop-hint">Os dois jogadores controlam o mesmo save juntos. Nas Batalhas em Dupla, P1 escolhe o Pokémon da esquerda e P2 o da direita.</p>`
+                : `<p class="story-coop-hint">Os dois jogadores controlam o mesmo save juntos. Nas Batalhas em Dupla, P1 escolhe o slot da esquerda e P2 o da direita.</p>`
             }
           </section>
         `;
@@ -5914,12 +6038,14 @@ class SoulLinkApp {
           shops: s.shops || []
         };
       } else if (!activeLoc) {
-        const fallback = FIRERED_SECTION_ITEMS.MAPSEC_VIRIDIAN_CITY;
+        const firstSectionEntry = Object.entries(FIRERED_SECTION_ITEMS)[0] || null;
+        const fallbackKey = firstSectionEntry ? firstSectionEntry[0] : 'AREA_0_0';
+        const fallback = firstSectionEntry ? firstSectionEntry[1] : null;
         activeLoc = {
           mapKey: '',
-          mapName: fallback?.name || 'Kanto',
-          section: 'MAPSEC_VIRIDIAN_CITY',
-          sectionName: fallback?.name || 'Viridian City',
+          mapName: fallback?.name || 'Mapa Atual',
+          section: fallbackKey,
+          sectionName: fallback?.name || 'Mapa Atual',
           ground: fallback?.ground || [],
           hidden: fallback?.hidden || [],
           npcs: fallback?.npcs || [],
@@ -6392,13 +6518,13 @@ class SoulLinkApp {
           <div class="items-header-card">
             <div class="items-header-top">
               <span class="items-city-title">${escapeHtml(activeLoc.sectionName)}</span>
-              <span class="items-coord-badge">${pose ? `X:${pose.x} Y:${pose.y}` : 'FireRed'}</span>
+              <span class="items-coord-badge">${pose ? `X:${pose.x} Y:${pose.y}` : '32-bit'}</span>
             </div>
             <div class="items-submap-row">
               <span>${escapeHtml(activeLoc.mapName)}</span>
               <span>${totalCollectibles > 0 ? `${collectedCount}/${totalCollectibles} feitos` : `${shopsList.length + serviceList.length} recurso(s)`}</span>
             </div>
-            <select id="items-section-select" class="items-section-select" aria-label="Escolher cidade ou rota de Kanto">
+            <select id="items-section-select" class="items-section-select" aria-label="Escolher área do radar">
               <option value="" ${!this.itemsManualSection ? 'selected' : ''}>Mapa Atual</option>
               ${allSectionsSorted
                 .map(
@@ -6462,7 +6588,7 @@ class SoulLinkApp {
         container.innerHTML = `
           <div class="eviv-panel" data-testid="eviv-stats-panel">
             <p class="muted" style="text-align:center; padding:14px 6px;">
-              Painel de EVs e IVs em tempo real disponível para jogos GBA (FireRed / Emerald).
+              Painel de EVs e IVs em tempo real disponível para ROMs Portátil 32-bit (.gba).
             </p>
           </div>
         `;
@@ -6472,7 +6598,7 @@ class SoulLinkApp {
             <p class="muted" style="text-align:center; padding:14px 6px;">
               ${
                 this.romLoaded
-                  ? 'Nenhum Pokémon detectado na equipe ainda. Assim que você receber seu inicial ou capturar um Pokémon, os EVs e IVs aparecerão aqui ao vivo.'
+                  ? 'Nenhum integrante detectado na equipe ainda. Assim que o grupo aparecer na RAM, os atributos EV/IV aparecerão aqui ao vivo.'
                   : 'Carregue sua ROM (.gba) para inspecionar EVs, IVs e Nature da equipe em tempo real.'
               }
             </p>
@@ -6507,7 +6633,7 @@ class SoulLinkApp {
               : `${nat.name} (Neutra)`;
             const displayName = mon.nickname && mon.nickname.toUpperCase() !== (mon.speciesName || '').toUpperCase()
               ? `${mon.nickname} (${mon.speciesName})`
-              : (mon.speciesName || `Pokémon #${mon.speciesId}`);
+              : (mon.speciesName || `Entidade #${mon.speciesId}`);
             const spriteSrc = this.getSpriteUrl(mon.speciesId, mon.speciesName || '');
 
             const rowsHtml = STAT_ROWS.map((row) => {
@@ -6591,7 +6717,7 @@ class SoulLinkApp {
 
           <div class="randomizer-live-card">
             <div class="randomizer-live-head">
-              <strong>Randomizer (${this.isNdsMode() ? 'Nintendo DS' : 'GBA'})</strong>
+              <strong>Randomizer (${this.isNdsMode() ? 'Dual-Screen' : '32-bit'})</strong>
               <span class="randomizer-seed-tag">${rand.enabled ? escapeHtml(rand.seed || 'AUTO') : 'Desativado'}</span>
             </div>
             <div class="randomizer-live-grid">
@@ -6692,13 +6818,75 @@ class SoulLinkApp {
     }
   }
 
+  async applyUserPatchFile(file) {
+    if (!file) return false;
+    try {
+      const isNds = this.isNdsMode();
+      const baseBytes = isNds ? this.ndsBridge?._cleanRomBytes || this.ndsBridge?._rawRomBytes : this.bridge?.getCleanRomBytes?.();
+      const baseFile = isNds ? this.ndsBridge?._lastRomFile : this.bridge?._lastRomFile;
+      if (!baseBytes || !baseFile) {
+        this.showToast('Carregue uma ROM local (.gba ou .nds) antes de aplicar um patch.', 'warning');
+        return false;
+      }
+
+      const patchBytes = new Uint8Array(await file.arrayBuffer());
+      const result = applyUniversalPatch(baseBytes, patchBytes, {
+        fileName: file.name,
+        verifySourceCrc: true
+      });
+      const patchedFile = new File([result.bytes], baseFile.name, { type: 'application/octet-stream' });
+
+      if (isNds) {
+        await this.ndsBridge.loadRomFile(patchedFile, null, result.bytes);
+      } else {
+        this.slNetBridge?.reset();
+        const info = await this.bridge.loadRomFile(patchedFile, result.bytes, {
+          cleanBaseBytes: result.bytes
+        });
+        info.fireRedCoopPatched = Boolean(this.bridge.isFireRedSlNet);
+        this.onRomReady(info);
+      }
+
+      this.showToast(`Patch ${result.format.toUpperCase()} (${file.name}) aplicado localmente com sucesso!`, 'info');
+      return true;
+    } catch (err) {
+      this.showToast(`Erro ao aplicar patch: ${err?.message || err}`, 'error');
+      return false;
+    }
+  }
+
+  _applyRomCatalogToWorldData(catalog, romTitle = 'ROM Local') {
+    clearGen3CustomPack();
+    clearRadarDataPack();
+    this._routeNameMapCache?.clear?.();
+    if (!catalog) return;
+
+    const hasRoutes = catalog.routeNamesById && Object.keys(catalog.routeNamesById).length > 0;
+    const hasSpecies = catalog.speciesNamesByNational && Object.keys(catalog.speciesNamesByNational).length > 0;
+    if (hasRoutes || hasSpecies) {
+      try {
+        registerGen3CustomPack({
+          name: romTitle,
+          routes: catalog.routeNamesById || {},
+          species: catalog.speciesNamesByNational || {}
+        });
+      } catch {}
+    }
+
+    const radarMaps = catalog.worldRadar?.maps;
+    if (radarMaps && Object.keys(radarMaps).length > 0) {
+      try {
+        importRadarDataPack(catalog.worldRadar);
+      } catch {}
+    }
+  }
+
   async loadGbaRomFromFile(file, { saveToCache = true, isAutoRestore = false } = {}) {
     if (!file) return false;
     try {
       this.monitor.resetTracking();
       let overrideBytes = null;
       let randResult = null;
-      let appliedFireRedCoopPatch = false;
       const randCfg = normalizeRandomizerConfig(this.room?.randomizer);
       const wantsRand = Boolean(randCfg.enabled && (randCfg.wildEncounters || randCfg.trainers || randCfg.starters));
 
@@ -6709,24 +6897,7 @@ class SoulLinkApp {
       }
 
       let workBytes = rawBytes;
-      let patchedCleanBytes = rawBytes;
-
-      // Auto-patch Pokémon FireRed (USA) v1.0 retail (CRC32 0xdd88761c) com o mod Co-op SLNET
-      const FIRERED_1_0_CRC32 = 0xdd88761c;
-      if (crc32(workBytes) === FIRERED_1_0_CRC32 && !isQuetzalRom(workBytes, file.name)) {
-        try {
-          const patchResp = await fetch('/patches/firered-coop-slnet.bps', { cache: 'force-cache' });
-          if (patchResp.ok) {
-            const patchBytes = new Uint8Array(await patchResp.arrayBuffer());
-            workBytes = applyBpsPatch(workBytes, patchBytes, { verifySourceCrc: true });
-            patchedCleanBytes = new Uint8Array(workBytes);
-            overrideBytes = workBytes;
-            appliedFireRedCoopPatch = true;
-          }
-        } catch (patchErr) {
-          console.warn('[FireRed Co-op BPS] Patch não aplicado, seguindo com ROM original:', patchErr?.message || patchErr);
-        }
-      }
+      const patchedCleanBytes = rawBytes;
 
       if (wantsRand) {
         if (!isQuetzalRom(workBytes, file.name)) {
@@ -6741,8 +6912,8 @@ class SoulLinkApp {
           randResult = {
             applied: false,
             isQuetzal: true,
-            gameName: 'Pokémon Quetzal',
-            reason: 'Pokémon Quetzal já possui Randomizer interno próprio.'
+            gameName: 'ROM 32-bit Expandida',
+            reason: 'Esta ROM já possui Randomizer interno próprio.'
           };
         }
       }
@@ -6754,11 +6925,9 @@ class SoulLinkApp {
         cleanBaseBytes: patchedCleanBytes
       });
       info.randomizerResult = randResult;
-      info.fireRedCoopPatched = appliedFireRedCoopPatch || Boolean(this.bridge.isFireRedSlNet);
+      info.fireRedCoopPatched = Boolean(this.bridge.isFireRedSlNet);
       if (isAutoRestore) {
         this.showToast(this.t('cachedRomLoadedToast', { name: file.name }), 'info');
-      } else if (appliedFireRedCoopPatch) {
-        this.showToast('Patch FireRed Co-op (PokeMMO + 2v2 SLNET) aplicado automaticamente!', 'info');
       }
       this.onRomReady(info);
       return true;

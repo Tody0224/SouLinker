@@ -1,12 +1,11 @@
 /**
- * Pure JavaScript BPS (Beat Patching System v1) Encoder & Decoder with CRC32 verification.
- *
- * Used by SouLinker to:
- *  - Apply `firered-coop-slnet.bps` automatically in the browser onto a user-supplied FireRed 1.0 ROM
- *  - Generate compact `.bps` patches from baseline FireRed 1.0 -> FireRed Co-op ROM during builds
+ * Pure JavaScript Universal ROM Patcher — BPS (Beat Patching System v1) & IPS (International Patching System).
+ * Clean-room local binary patcher supporting user-supplied .bps and .ips files.
  */
 
 const BPS_MAGIC = [0x42, 0x50, 0x53, 0x31]; // "BPS1"
+const IPS_MAGIC = [0x50, 0x41, 0x54, 0x43, 0x48]; // "PATCH"
+const IPS_EOF = 0x454f46; // "EOF"
 
 const CRC32_TABLE = (() => {
   const table = new Uint32Array(256);
@@ -57,11 +56,38 @@ function encodeVarInt(arr, value) {
 }
 
 /**
+ * Detects patch format ('bps' | 'ips' | null) from binary magic header or file name.
+ */
+export function detectPatchFormat(patchBytes, fileName = '') {
+  if (patchBytes instanceof Uint8Array) {
+    if (
+      patchBytes.length >= 4 &&
+      patchBytes[0] === BPS_MAGIC[0] &&
+      patchBytes[1] === BPS_MAGIC[1] &&
+      patchBytes[2] === BPS_MAGIC[2] &&
+      patchBytes[3] === BPS_MAGIC[3]
+    ) {
+      return 'bps';
+    }
+    if (
+      patchBytes.length >= 8 &&
+      patchBytes[0] === IPS_MAGIC[0] &&
+      patchBytes[1] === IPS_MAGIC[1] &&
+      patchBytes[2] === IPS_MAGIC[2] &&
+      patchBytes[3] === IPS_MAGIC[3] &&
+      patchBytes[4] === IPS_MAGIC[4]
+    ) {
+      return 'ips';
+    }
+  }
+  const lower = String(fileName || '').toLowerCase();
+  if (lower.endsWith('.bps')) return 'bps';
+  if (lower.endsWith('.ips')) return 'ips';
+  return null;
+}
+
+/**
  * Applies a standard BPS1 patch to `sourceBytes` and verifies source, target, and patch CRC32.
- * @param {Uint8Array} sourceBytes
- * @param {Uint8Array} patchBytes
- * @param {{ verifySourceCrc?: boolean }} [options]
- * @returns {Uint8Array}
  */
 export function applyBpsPatch(sourceBytes, patchBytes, { verifySourceCrc = true } = {}) {
   if (!(sourceBytes instanceof Uint8Array) || !(patchBytes instanceof Uint8Array)) {
@@ -129,25 +155,21 @@ export function applyBpsPatch(sourceBytes, patchBytes, { verifySourceCrc = true 
     const length = Math.floor(data / 4) + 1;
 
     if (command === 0) {
-      // SourceRead
       for (let i = 0; i < length; i += 1) {
         target[outputOffset] = outputOffset < sourceBytes.length ? sourceBytes[outputOffset] : 0;
         outputOffset += 1;
       }
     } else if (command === 1) {
-      // TargetRead
       for (let i = 0; i < length; i += 1) {
         target[outputOffset++] = patchBytes[offset++];
       }
     } else if (command === 2) {
-      // SourceCopy
       const rel = readVarInt();
       sourceRelativeOffset += (rel & 1 ? -1 : 1) * Math.floor(rel / 2);
       for (let i = 0; i < length; i += 1) {
         target[outputOffset++] = sourceBytes[sourceRelativeOffset++];
       }
     } else {
-      // TargetCopy
       const rel = readVarInt();
       targetRelativeOffset += (rel & 1 ? -1 : 1) * Math.floor(rel / 2);
       for (let i = 0; i < length; i += 1) {
@@ -164,12 +186,169 @@ export function applyBpsPatch(sourceBytes, patchBytes, { verifySourceCrc = true 
 }
 
 /**
- * Generates a linear BPS1 patch (SourceRead / TargetRead + RLE TargetCopy for 0xFF/0x00 padding)
- * from `sourceBytes` to `targetBytes`. Fast O(N) encoding suitable for 16 MB GBA ROMs.
- * @param {Uint8Array} sourceBytes
- * @param {Uint8Array} targetBytes
- * @param {string} [metadataJson]
- * @returns {Uint8Array}
+ * Applies a standard IPS patch (including RLE records and optional 3-byte truncation suffix).
+ */
+export function applyIpsPatch(sourceBytes, patchBytes) {
+  if (!(sourceBytes instanceof Uint8Array) || !(patchBytes instanceof Uint8Array)) {
+    throw new Error('IPS: sourceBytes e patchBytes precisam ser Uint8Array.');
+  }
+  if (patchBytes.length < 8) {
+    throw new Error('IPS: patch truncado ou inválido.');
+  }
+  for (let i = 0; i < 5; i += 1) {
+    if (patchBytes[i] !== IPS_MAGIC[i]) {
+      throw new Error('IPS: assinatura mágica inválida (esperado PATCH).');
+    }
+  }
+
+  const records = [];
+  let pos = 5;
+  let maxLen = sourceBytes.length;
+  let truncateSize = null;
+  let foundEof = false;
+
+  while (pos + 3 <= patchBytes.length) {
+    const offset = (patchBytes[pos] << 16) | (patchBytes[pos + 1] << 8) | patchBytes[pos + 2];
+    pos += 3;
+    if (offset === IPS_EOF) {
+      foundEof = true;
+      if (pos + 3 === patchBytes.length) {
+        truncateSize = (patchBytes[pos] << 16) | (patchBytes[pos + 1] << 8) | patchBytes[pos + 2];
+      }
+      break;
+    }
+    if (pos + 2 > patchBytes.length) {
+      throw new Error('IPS: registro incompleto.');
+    }
+    const size = (patchBytes[pos] << 8) | patchBytes[pos + 1];
+    pos += 2;
+    if (size === 0) {
+      if (pos + 3 > patchBytes.length) {
+        throw new Error('IPS: registro RLE incompleto.');
+      }
+      const rleLen = (patchBytes[pos] << 8) | patchBytes[pos + 1];
+      const value = patchBytes[pos + 2];
+      pos += 3;
+      records.push({ type: 'rle', offset, length: rleLen, value });
+      if (offset + rleLen > maxLen) maxLen = offset + rleLen;
+    } else {
+      if (pos + size > patchBytes.length) {
+        throw new Error('IPS: dados do registro truncados.');
+      }
+      const data = patchBytes.subarray(pos, pos + size);
+      pos += size;
+      records.push({ type: 'raw', offset, data });
+      if (offset + size > maxLen) maxLen = offset + size;
+    }
+  }
+
+  if (!foundEof) {
+    throw new Error('IPS: marcador EOF ausente.');
+  }
+
+  const finalLen = truncateSize != null ? truncateSize : maxLen;
+  const target = new Uint8Array(Math.max(finalLen, maxLen));
+  target.set(sourceBytes, 0);
+
+  for (const rec of records) {
+    if (rec.type === 'rle') {
+      target.fill(rec.value, rec.offset, rec.offset + rec.length);
+    } else {
+      target.set(rec.data, rec.offset);
+    }
+  }
+
+  return finalLen < target.length ? target.slice(0, finalLen) : target;
+}
+
+/**
+ * Generates an IPS patch from `sourceBytes` to `targetBytes` (up to 16 MB offsets).
+ */
+export function createIpsPatch(sourceBytes, targetBytes) {
+  const out = [...IPS_MAGIC];
+  const len = targetBytes.length;
+  let pos = 0;
+
+  while (pos < len) {
+    if (pos < sourceBytes.length && sourceBytes[pos] === targetBytes[pos]) {
+      pos += 1;
+      continue;
+    }
+
+    let start = pos;
+    if (start === IPS_EOF && start > 0) {
+      start -= 1;
+    }
+
+    // Detect RLE run >= 8 bytes
+    let rle = 0;
+    const val = targetBytes[start];
+    while (start + rle < len && rle < 0xffff && targetBytes[start + rle] === val) {
+      rle += 1;
+    }
+    if (rle >= 8) {
+      out.push((start >>> 16) & 0xff, (start >>> 8) & 0xff, start & 0xff);
+      out.push(0x00, 0x00);
+      out.push((rle >>> 8) & 0xff, rle & 0xff, val);
+      pos = start + rle;
+      continue;
+    }
+
+    let end = start + 1;
+    while (end < len && end - start < 0xffff) {
+      if (end < sourceBytes.length && sourceBytes[end] === targetBytes[end]) {
+        let sameRun = 0;
+        while (
+          sameRun < 6 &&
+          end + sameRun < len &&
+          end + sameRun < sourceBytes.length &&
+          sourceBytes[end + sameRun] === targetBytes[end + sameRun]
+        ) {
+          sameRun += 1;
+        }
+        if (sameRun >= 6) break;
+      }
+      end += 1;
+    }
+
+    const chunkLen = end - start;
+    out.push((start >>> 16) & 0xff, (start >>> 8) & 0xff, start & 0xff);
+    out.push((chunkLen >>> 8) & 0xff, chunkLen & 0xff);
+    for (let i = start; i < end; i += 1) {
+      out.push(targetBytes[i]);
+    }
+    pos = end;
+  }
+
+  out.push(0x45, 0x4f, 0x46); // "EOF"
+  if (targetBytes.length < sourceBytes.length) {
+    out.push((targetBytes.length >>> 16) & 0xff, (targetBytes.length >>> 8) & 0xff, targetBytes.length & 0xff);
+  }
+  return new Uint8Array(out);
+}
+
+/**
+ * Universal patcher: auto-detects BPS1 or IPS and returns `{ format, bytes }`.
+ */
+export function applyUniversalPatch(sourceBytes, patchBytes, { fileName = '', verifySourceCrc = true } = {}) {
+  const format = detectPatchFormat(patchBytes, fileName);
+  if (format === 'bps') {
+    return {
+      format: 'bps',
+      bytes: applyBpsPatch(sourceBytes, patchBytes, { verifySourceCrc }),
+    };
+  }
+  if (format === 'ips') {
+    return {
+      format: 'ips',
+      bytes: applyIpsPatch(sourceBytes, patchBytes),
+    };
+  }
+  throw new Error('Formato de patch não suportado. Utilize arquivos .bps ou .ips válidos.');
+}
+
+/**
+ * Generates a linear BPS1 patch from `sourceBytes` to `targetBytes`.
  */
 export function createBpsPatch(sourceBytes, targetBytes, metadataJson = '') {
   const out = [...BPS_MAGIC];
@@ -187,7 +366,6 @@ export function createBpsPatch(sourceBytes, targetBytes, metadataJson = '') {
   let targetRel = 0;
 
   while (pos < len) {
-    // 1) Check SourceRead run (identical bytes at same offset)
     let same = 0;
     while (pos + same < len && pos + same < sourceBytes.length && targetBytes[pos + same] === sourceBytes[pos + same]) {
       same += 1;
@@ -198,7 +376,6 @@ export function createBpsPatch(sourceBytes, targetBytes, metadataJson = '') {
       continue;
     }
 
-    // 2) Check repeated-byte run (great for GBA 0xFF / 0x00 padding blocks) via TargetCopy
     if (pos > 0 && targetBytes[pos] === targetBytes[pos - 1]) {
       let rle = 0;
       const val = targetBytes[pos - 1];
@@ -216,7 +393,6 @@ export function createBpsPatch(sourceBytes, targetBytes, metadataJson = '') {
       }
     }
 
-    // 3) Collect literal TargetRead run until next SourceRead >= 4 or RLE >= 8
     const start = pos;
     pos += 1;
     while (pos < len) {

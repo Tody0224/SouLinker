@@ -1,6 +1,6 @@
 {
-  "name": "Nuzlocke SoulLink Online",
-  "description": "Plataforma Multiplayer em Tempo Real para Nuzlocke Soul Link com Emulador GBA mGBA WebAssembly integrado e Sincronização de RAM.",
+  "name": "SouLinker",
+  "description": "Emulador cooperativo de portáteis 32-bit e tela dupla em WebAssembly com salas sincronizadas em tempo real (Site PC + App Android).",
   "capabilities": [
     "MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"
   ]

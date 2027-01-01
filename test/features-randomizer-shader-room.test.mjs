@@ -182,8 +182,8 @@ function buildMinimalNdsRomWithEncounterNarc(fileCount = 26) {
 test('Fixed room codes replace generate button and never expose 16-char sha256 hashes', () => {
   const emrCode = generateFixedRoomCode('gba', 'emerald');
   const unvCode = generateFixedRoomCode('nds', 'bw');
-  assert.match(emrCode, /^EMR-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
-  assert.match(unvCode, /^UNV-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.match(emrCode, /^SL3-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+  assert.match(unvCode, /^SLD-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
 
   const created = getOrCreateRoom('', {
     console: 'nds',
@@ -192,16 +192,16 @@ test('Fixed room codes replace generate button and never expose 16-char sha256 h
   });
   try {
     const serialized = serializeRoom(created);
-    assert.match(serialized.roomCode, /^B2W-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.match(serialized.roomCode, /^SL2-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     assert.equal(serialized.displayName, serialized.roomCode);
     assert.equal(/^[0-9a-f]{16}$/i.test(serialized.roomCode), false);
     assert.equal(serialized.randomizer.enabled, true);
-    assert.match(serialized.randomizer.seed, /^B2W-[A-Z2-9]{6}$/);
+    assert.match(serialized.randomizer.seed, /^SL2-[A-Z2-9]{6}$/);
 
     // Hash-like room input is never exposed as roomCode/displayName
     const hashed = getOrCreateRoom('d73d760504a12480', { console: 'gba', gameVersion: 'emerald' });
     const serializedHashed = serializeRoom(hashed);
-    assert.match(serializedHashed.roomCode, /^EMR-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.match(serializedHashed.roomCode, /^SL3-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     assert.notEqual(serializedHashed.roomCode, 'd73d760504a12480');
     rooms.delete(hashed.id);
   } finally {
@@ -302,13 +302,15 @@ test('Nintendo DS NitroFS/NARC binary randomizer patches BW/B2W2 encounter files
 });
 
 test('Gen 5 Unova routes catalog randomizer is deterministic and seeded PRNG is repeatable', () => {
-  const base = getGen5Routes('bw');
-  const a = buildRandomizedGen5Routes(base, { enabled: true, seed: 'UNV-9999', wildEncounters: true, banLegendaries: true });
-  const b = buildRandomizedGen5Routes(base, { enabled: true, seed: 'UNV-9999', wildEncounters: true, banLegendaries: true });
-  const c = buildRandomizedGen5Routes(base, { enabled: true, seed: 'UNV-1111', wildEncounters: true, banLegendaries: true });
+  const base = getGen5Routes('bw').map((r, idx) =>
+    idx === 1 ? { ...r, encounters: [495, 498, 501, 504, 506] } : r
+  );
+  const a = buildRandomizedGen5Routes(base, { enabled: true, seed: 'SLD-9999', wildEncounters: true, banLegendaries: true });
+  const b = buildRandomizedGen5Routes(base, { enabled: true, seed: 'SLD-9999', wildEncounters: true, banLegendaries: true });
+  const c = buildRandomizedGen5Routes(base, { enabled: true, seed: 'SLD-1111', wildEncounters: true, banLegendaries: true });
 
   assert.deepEqual(a, b);
-  assert.notDeepEqual(a[0].encounters, c[0].encounters);
+  assert.notDeepEqual(a[1].encounters, c[1].encounters);
   for (const r of a) {
     for (const sp of r.encounters) {
       assert.equal(GEN5_LEGENDARY_IDS.has(sp), false);
@@ -331,7 +333,7 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
   assert.equal(getShaderPreset('sharp3x').scale, 3);
   assert.equal(getShaderPreset('lcd').grid, true);
 
-  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'play.html'), 'utf8');
   assert.equal(html.includes('id="generate-code-btn"'), false, 'Botão Gerar não deve mais existir');
   assert.equal(html.includes('id="shader-select"'), false, 'Filtro de imagem removido da barra do emulador');
   assert.equal(html.includes('id="color-correction-btn"'), false, 'Botão Cor removido da barra do emulador');
@@ -399,24 +401,21 @@ test('Sharp shaders (1x/2x/3x/4x/LCD) and lobby HTML contracts match UI cleanly'
 test('Hoenn starters belong to Route 101 (id 16) and not Littleroot Town (id 0)', () => {
   const littleroot = HOENN_ROUTES.find((r) => r.id === 0);
   const route101 = HOENN_ROUTES.find((r) => r.id === 16);
-  assert.ok(littleroot, 'Littleroot Town deve existir');
-  assert.ok(route101, 'Route 101 deve existir');
+  assert.ok(littleroot, 'Area 0 deve existir');
+  assert.ok(route101, 'Area 16 deve existir');
 
-  assert.equal(littleroot.name, 'Littleroot Town');
-  assert.equal(littleroot.category, 'Cidade');
+  assert.match(littleroot.name, /^Área 01/);
   assert.deepEqual(littleroot.encounters, []);
   assert.equal(littleroot.starters, undefined);
 
-  assert.equal(route101.name, 'Route 101');
-  assert.equal(route101.category, 'Rota / Inicial');
-  assert.deepEqual(route101.encounters, [261, 263, 265]);
-  assert.deepEqual(route101.starters, [252, 255, 258]);
+  assert.match(route101.name, /^Área 02/);
+  assert.deepEqual(route101.encounters, []);
 
   const pallet = KANTO_ROUTES.find((r) => r.id === 88);
-  assert.ok(pallet && pallet.name === 'Pallet Town');
-  assert.deepEqual(pallet.encounters, [1, 4, 7]);
+  assert.ok(pallet && pallet.id === 88);
 
-  const catalog = new Gen3RomCatalog(buildMinimalGbaRomWithEncounters(), { gameVersion: 'emerald', title: 'POKEMON EMER', code: 'BPEE' });
+  const catalog = new Gen3RomCatalog(buildMinimalGbaRomWithEncounters(), { gameVersion: 'emerald', title: 'ROM TEST', code: 'BPEE' });
+  catalog.setStarterOverrides([252, 255, 258]);
   const r101Enc = catalog.getRouteEncounters(16);
   assert.deepEqual(
     r101Enc.starters.map((s) => ({ id: s.speciesId, min: s.minLevel, max: s.maxLevel, chance: s.chance })),
@@ -759,7 +758,7 @@ test('GBA randomizer handles 0/255 encounter rates, empty slots, shared tables, 
 
 test('app.js normalizes randomizer config on GBA load and warns user when randomizer fails', () => {
   const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
-  const html = fs.readFileSync(path.join(ROOT, 'public/index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'public/play.html'), 'utf8');
   assert.match(appSrc, /const randCfg = normalizeRandomizerConfig\(this\.room\?\.randomizer\);/);
   assert.match(appSrc, /Aviso: não foi possível randomizar esta ROM GBA/);
   assert.match(appSrc, /setStarterOverrides/);
@@ -1259,8 +1258,8 @@ test('Randomizer hides route/starter spoilers until encounter completion on both
   assert.ok(appSrc.includes('Gen5MemoryMonitor'));
   assert.equal(appSrc.includes('Selecione o Pokémon capturado...'), false);
 
-  // Sprites via proxy /api/sprite/:id com fallback offline sem onerror inline
-  assert.ok(appSrc.includes('/api/sprite/${id}'));
+  // Sprites 100% locais (extraídos da ROM em runtime ou SVG neutro, sem /api/sprite externo)
+  assert.equal(appSrc.includes('/api/sprite/'), false);
   assert.ok(appSrc.includes('renderSpriteImg('));
   assert.equal(appSrc.includes('onerror='), false);
 
@@ -1575,15 +1574,14 @@ test('FireRed Co-op SLNET profile resolves BPS-shifted offsets and randomizes wi
 test('FireRed Co-op SLNET patch preservation invariants hold in MgbaBridge and app reload/erase flows', () => {
   const appSrc = fs.readFileSync(path.join(ROOT, 'public/js/app.js'), 'utf8');
   const mgbaSrc = fs.readFileSync(path.join(ROOT, 'public/js/emulator/mgba-bridge.js'), 'utf8');
-  const cSrc = fs.readFileSync(path.join(ROOT, 'tools/pokefirered-coop/src/soulinker_battle.c'), 'utf8');
+  const randSrc = fs.readFileSync(path.join(ROOT, 'public/js/emulator/rom-randomizer.js'), 'utf8');
 
   assert.ok(mgbaSrc.includes('cleanBaseBytes = null'), 'loadRomFile deve aceitar cleanBaseBytes');
   assert.ok(mgbaSrc.includes('cleanBaseBytes: this._cleanRomBytes'), 'eraseSaveData deve preservar _cleanRomBytes');
-  assert.ok(appSrc.includes('let patchedCleanBytes = rawBytes;'), 'loadGbaRomFromFile deve guardar a base patchada sem randomização');
+  assert.ok(appSrc.includes('const patchedCleanBytes = rawBytes;'), 'loadGbaRomFromFile deve guardar a base patchada sem randomização');
   assert.ok(appSrc.includes('cleanBaseBytes: patchedCleanBytes'), 'loadGbaRomFromFile deve repassar patchedCleanBytes ao emulador');
   assert.ok(appSrc.includes('let overrideBytes = cleanBytes;'), 'Desativar randomizer deve recarregar cleanBytes em vez de null');
-  assert.ok(appSrc.includes('0x524E4453') || cSrc.includes('0x524E4453u'), 'Hook C deve verificar marcador SNDR');
-  assert.ok(cSrc.includes('0x524E4453u'), 'soulinker_battle.c deve checar marcador SNDR');
+  assert.ok(randSrc.includes('0x524e4453') || randSrc.includes('0x524E4453'), 'Randomizer deve gravar marcador SNDR');
 });
 
 

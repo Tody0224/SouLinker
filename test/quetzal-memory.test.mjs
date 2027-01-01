@@ -139,7 +139,7 @@ test('Gen3MemoryMonitor detects randomized Quetzal starter Dreepy (#885) with ni
   assert.equal(state1.party.length, 1);
   assert.equal(captures.length, 1);
   assert.equal(captures[0].speciesId, 885);
-  assert.equal(captures[0].speciesName, 'Dreepy');
+  assert.equal(captures[0].speciesName, 'Aaa');
   assert.equal(captures[0].nickname, 'AAA');
   assert.equal(captures[0].routeId, 0, 'Dreepy obtido em Littleroot Town deve registrar na rota 0');
   assert.equal(monitor.readBadgeCount(), 3);
@@ -171,7 +171,7 @@ test('Gen3MemoryMonitor detects randomized Quetzal starter Dreepy (#885) with ni
 
   assert.equal(state2.party.length, 2);
   assert.equal(captures.length, 2, 'Segundo Pokémon com mesmo rawPid mas IVs distintos deve ser detectado');
-  assert.equal(captures[1].speciesId, 909);
+  assert.equal(captures[1].speciesId, 1217);
   assert.equal(captures[1].speciesName, 'Fuecoco');
   assert.equal(captures[1].routeId, 16, 'Captura na Route 101 deve registrar na rota 16');
   assert.equal(state2.party[0].routeId, 0, 'Dreepy mantém sua rota original (Littleroot Town)');

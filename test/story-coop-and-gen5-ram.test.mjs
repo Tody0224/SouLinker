@@ -392,7 +392,7 @@ test('Gen 5 PK5 parser, heap scanner (skipping ROM range), and Gen5MemoryMonitor
 
 test('UI contract: DS manual route/badge buttons are completely removed and Story Co-op controls exist', () => {
   const appSrc = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
-  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'play.html'), 'utf8');
   const socketSrc = fs.readFileSync(path.join(ROOT, 'public', 'js', 'net', 'socket-client.js'), 'utf8');
 
   // Zero manual DS controls remaining
@@ -404,7 +404,7 @@ test('UI contract: DS manual route/badge buttons are completely removed and Stor
   assert.equal(appSrc.includes('data-ds-faint'), false, 'Botão manual Morreu do DS deve ser removido');
   assert.equal(appSrc.includes('data-ds-release'), false, 'Botão manual Liberado do DS deve ser removido');
 
-  // Automatic DS + Story Co-op + Quetzal peer-to-peer Cabo Link contracts present (ZERO GBA screen streaming)
+  // Automatic DS + Story Co-op + peer-to-peer Cabo Link contracts present (ZERO GBA screen streaming)
   assert.ok(appSrc.includes('Gen5MemoryMonitor'));
   assert.equal(appSrc.includes('patchGbaDoubleBattles'), false, 'Patcher vanilla GBA 2v2 deve estar removido do app.js');
   assert.equal(appSrc.includes('patchNdsDoubleBattles'), false, 'Patcher vanilla NDS 2v2 deve estar removido do app.js');
@@ -415,11 +415,11 @@ test('UI contract: DS manual route/badge buttons are completely removed and Stor
   assert.equal(appSrc.includes('Cabo Link · Quetzal'), false, 'Painel antigo Cabo Link Quetzal deve estar removido');
   assert.equal(appSrc.includes('data-testid="slnet-coop-panel"'), false, 'Card técnico FireRed Co-op SLNET deve estar removido da interface');
   const i18nSrc = fs.readFileSync(path.join(ROOT, 'public', 'js', 'utils', 'i18n.js'), 'utf8');
-  assert.ok(i18nSrc.includes('Carregue a ROM de Pokémon FireRed (USA) v1.0 (.gba) para jogar.'));
+  assert.ok(i18nSrc.includes('Selecione sua ROM local (.gba) compatível com Perfil B'));
   assert.ok(appSrc.includes("this.t('loadFireRedCoopDesc')"));
-  assert.ok(appSrc.includes('FireRed Co-op · SLNET'));
+  assert.ok(appSrc.includes('Co-op · SLNET'));
   assert.ok(appSrc.includes('SouLinkerNetBridge'));
-  assert.ok(appSrc.includes('applyBpsPatch'));
+  assert.ok(appSrc.includes('applyUniversalPatch'));
   assert.ok(appSrc.includes('LinkCableSyncController'));
   assert.ok(appSrc.includes('LINK_CABLE_READY'));
   assert.ok(appSrc.includes('LINK_INPUT'));
@@ -760,7 +760,7 @@ test('GBA Story Co-op progress flags merge monotonically, monitor suppresses inj
   assert.equal(t.slot, 1);
 
   // Contract check: Single-Truth Co-op 2v2 battle canvas/banner present; Quetzal Cabo Link & RESET_RUN_RECORDS present in server.js
-  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'play.html'), 'utf8');
   const serverSrc = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
   assert.equal(html.includes('id="coop-battle-screen"'), true);
   assert.equal(html.includes('id="coop-battle-turn-banner"'), true);

@@ -1,0 +1,51 @@
+{
+  "version": "3.0.0",
+  "releaseBaseUrl": "",
+  "workflowPath": ".github/workflows/build-desktop.yml",
+  "platforms": {
+    "windows": {
+      "label": "Windows",
+      "arch": "x64",
+      "requirement": "Windows 10 / 11 (64-bit)",
+      "buildCommand": "npm run build:desktop:win",
+      "artifacts": [
+        {
+          "id": "win-nsis",
+          "label": "Instalador Windows (.exe)",
+          "format": ".exe",
+          "fileName": "SouLinker-3.0.0-win-x64-nsis.exe",
+          "primary": true
+        },
+        {
+          "id": "win-portable",
+          "label": "Portátil sem instalação (.exe)",
+          "format": ".exe",
+          "fileName": "SouLinker-3.0.0-win-x64-portable.exe",
+          "primary": false
+        }
+      ]
+    },
+    "linux": {
+      "label": "Linux (Debian & Ubuntu)",
+      "arch": "x64",
+      "requirement": "Debian 11/12 · Ubuntu 20.04/22.04/24.04+ · AppImage",
+      "buildCommand": "npm run build:desktop:linux",
+      "artifacts": [
+        {
+          "id": "linux-deb",
+          "label": "Pacote Debian / Ubuntu (.deb)",
+          "format": ".deb",
+          "fileName": "SouLinker-3.0.0-linux-x64.deb",
+          "primary": true
+        },
+        {
+          "id": "linux-appimage",
+          "label": "Executável Universal (.AppImage)",
+          "format": ".AppImage",
+          "fileName": "SouLinker-3.0.0-linux-x64.AppImage",
+          "primary": false
+        }
+      ]
+    }
+  }
+}

@@ -17,6 +17,7 @@ import {
   mapCoordsToRouteId,
   SPECIES_NAMES
 } from '../data/routes-gen3.js';
+import { extractGen3WorldRadarFromRom } from './gen3-world-extractor.js';
 
 export const LAND_PROBS = [20, 20, 10, 10, 10, 10, 5, 5, 4, 4, 1, 1];
 export const WATER_PROBS = [60, 30, 5, 4, 1];
@@ -30,7 +31,7 @@ export const FISHING_RODS = [
 const ROM_PROFILES = {
   BPEE_0: {
     gameVersion: 'emerald',
-    gameName: 'Pokémon Emerald (US/EU)',
+    gameName: 'ROM 32-bit (BPEE v1.0)',
     wildHeadersPtrSlots: [0x000b4c5c, 0x000b4d10],
     wildHeadersOffset: 0x00552d48,
     speciesNamesOffset: 0x003185c8,
@@ -42,11 +43,14 @@ const ROM_PROFILES = {
     iconPalettesOffset: 0x0057c4b8,
     trainersOffset: 0x00310030,
     trainersCount: 855,
-    starterMonOffset: 0x005b1df8
+    starterMonOffset: 0x005b1df8,
+    itemsOffset: 0x005839a0,
+    regionMapEntriesOffset: 0x005a147c,
+    mapGroupsOffset: 0x00486578
   },
   BPRE_0: {
     gameVersion: 'firered',
-    gameName: 'Pokémon FireRed v1.0',
+    gameName: 'ROM 32-bit (BPRE v1.0)',
     wildHeadersPtrSlots: [0x00082800],
     wildHeadersOffset: 0x003c9cb8,
     speciesNamesOffset: 0x00245ee0,
@@ -56,11 +60,14 @@ const ROM_PROFILES = {
     iconPalIndexOffset: 0x003d3e80,
     iconPalettesOffset: 0x003d3740,
     trainersOffset: 0x0023eac8,
-    trainersCount: 743
+    trainersCount: 743,
+    itemsOffset: 0x003db028,
+    mapSecNamesOffset: 0x003f1cac,
+    mapGroupsOffset: 0x003526a8
   },
   BPRE_SLNET: {
     gameVersion: 'firered',
-    gameName: 'Pokémon FireRed Co-op (SLNET)',
+    gameName: 'ROM 32-bit Co-op (SLNET)',
     isFireRedSlNet: true,
     wildHeadersPtrSlots: [
       0x00166318, 0x00166870, 0x001668d4, 0x00166988, 0x001669b4,
@@ -81,7 +88,7 @@ const ROM_PROFILES = {
   },
   BPRE_1: {
     gameVersion: 'firered',
-    gameName: 'Pokémon FireRed v1.1',
+    gameName: 'ROM 32-bit (BPRE v1.1)',
     wildHeadersPtrSlots: [0x00082870],
     wildHeadersOffset: 0x003c9d28,
     speciesNamesOffset: 0x00245f50,
@@ -91,11 +98,14 @@ const ROM_PROFILES = {
     iconPalIndexOffset: 0x003d3ef0,
     iconPalettesOffset: 0x003d37b0,
     trainersOffset: 0x0023eb38,
-    trainersCount: 743
+    trainersCount: 743,
+    itemsOffset: 0x003db098,
+    mapSecNamesOffset: 0x003f1d1c,
+    mapGroupsOffset: 0x00352718
   },
   BPGE_0: {
     gameVersion: 'firered',
-    gameName: 'Pokémon LeafGreen v1.0',
+    gameName: 'ROM 32-bit (BPGE v1.0)',
     wildHeadersPtrSlots: [0x000827dc],
     wildHeadersOffset: 0x003c9af4,
     speciesNamesOffset: 0x00245ebc,
@@ -105,11 +115,14 @@ const ROM_PROFILES = {
     iconPalIndexOffset: 0x003d3cbc,
     iconPalettesOffset: 0x003d357c,
     trainersOffset: 0x0023eaa4,
-    trainersCount: 743
+    trainersCount: 743,
+    itemsOffset: 0x003dae64,
+    mapSecNamesOffset: 0x003f1b88,
+    mapGroupsOffset: 0x003524e4
   },
   BPGE_1: {
     gameVersion: 'firered',
-    gameName: 'Pokémon LeafGreen v1.1',
+    gameName: 'ROM 32-bit (BPGE v1.1)',
     wildHeadersPtrSlots: [0x0008284c],
     wildHeadersOffset: 0x003c9b64,
     speciesNamesOffset: 0x00245f2c,
@@ -119,7 +132,10 @@ const ROM_PROFILES = {
     iconPalIndexOffset: 0x003d3d2c,
     iconPalettesOffset: 0x003d35ec,
     trainersOffset: 0x0023eb14,
-    trainersCount: 743
+    trainersCount: 743,
+    itemsOffset: 0x003daed4,
+    mapSecNamesOffset: 0x003f1bf8,
+    mapGroupsOffset: 0x00352554
   }
 };
 
@@ -366,11 +382,11 @@ export function parseGbaRomHeader(rom, fileName = '') {
   }
 
   const gameName = quetzal
-    ? 'Pokémon Quetzal'
-    : (profile?.gameName || `${title.trim() || 'Pokémon'} (${gameCode || 'GBA'})`);
+    ? 'ROM 32-bit Link 4P'
+    : (profile?.gameName || `${title.trim() || 'ROM 32-bit'} (${gameCode || '32-bit'})`);
 
   return {
-    title: title.trim() || 'Pokémon GBA',
+    title: title.trim() || 'ROM 32-bit',
     gameCode: gameCode || 'UNKN',
     revision,
     gameVersion,
@@ -631,7 +647,7 @@ export function parseSpeciesNamesFromRom(rom, offset, strideOverride = null) {
 
   const fallbackResult = () => {
     for (const [intIdStr, natId] of Object.entries(GEN3_INTERNAL_TO_NATIONAL)) {
-      byInternal[Number(intIdStr)] = SPECIES_NAMES[natId] || `Pokémon #${natId}`;
+      byInternal[Number(intIdStr)] = SPECIES_NAMES[natId] || `Entidade #${natId}`;
     }
     return { byInternal, byNational, extractedFromRom: false, stride: 0, ordering: 'legacy', maxSpeciesId: 411 };
   };
@@ -1514,11 +1530,35 @@ export class Gen3RomCatalog {
     this.parsedHeaderCount = parsedWild.parsedHeaderCount;
     this.encountersFromRom = Object.keys(this.routesById).length > 0;
 
+    this.routeNamesById = {};
+    this.itemsById = {};
+    this.worldRadar = { name: this.header.gameName || 'ROM Local', maps: {}, sections: {} };
+    this.worldRadarStats = { routes: 0, items: 0, maps: 0, ground: 0, hidden: 0, npcs: 0, shops: 0 };
+    this.worldFromRom = false;
+
+    try {
+      const world = extractGen3WorldRadarFromRom(this.rom, this.profile, this.header.gameVersion);
+      this.routeNamesById = world.routeNamesById || {};
+      this.itemsById = world.itemsById || {};
+      this.worldRadar = {
+        ...(world.radarPack || { maps: {}, sections: {} }),
+        name: this.header.gameName || 'ROM Local'
+      };
+      this.worldRadarStats = world.stats || this.worldRadarStats;
+      this.worldFromRom = Boolean(world.extractedFromRom);
+    } catch {
+      // Minimal or synthetic ROM without full world tables
+    }
+
     this._spriteCache = new Map();
     this._maxSpriteCache = 160;
     this._scratchCanvas = null;
     this._scratchCtx = null;
     this._starterOverrides = null;
+  }
+
+  getRouteName(routeId) {
+    return this.routeNamesById[routeId] || '';
   }
 
   internalToNational(internalId) {
@@ -1542,12 +1582,14 @@ export class Gen3RomCatalog {
 
   getRouteEncounters(routeId) {
     const staticRoute = getRoutesForGame(this.header.gameVersion).find((r) => r.id === routeId);
-    const hasStaticStarters =
-      staticRoute && Array.isArray(staticRoute.starters) && staticRoute.starters.length > 0;
+    const isStarterRoute =
+      (staticRoute && Array.isArray(staticRoute.starters) && staticRoute.starters.length > 0) ||
+      (this.header.gameVersion === 'emerald' && routeId === 16) ||
+      (this.header.gameVersion !== 'emerald' && routeId === 88);
     const starterList =
-      hasStaticStarters && this._starterOverrides && this._starterOverrides.length > 0
+      isStarterRoute && this._starterOverrides && this._starterOverrides.length > 0
         ? this._starterOverrides
-        : hasStaticStarters
+        : staticRoute && Array.isArray(staticRoute.starters) && staticRoute.starters.length > 0
           ? staticRoute.starters
           : [];
     const starters = starterList.map((id) => ({
@@ -1676,7 +1718,9 @@ export class Gen3RomCatalog {
       routesDiscovered: Object.keys(this.routesById).length,
       namesFromRom: this.namesFromRom,
       spritesFromRom: this.spritesFromRom,
-      encountersFromRom: this.encountersFromRom
+      encountersFromRom: this.encountersFromRom,
+      worldFromRom: this.worldFromRom,
+      worldRadarStats: this.worldRadarStats
     };
   }
 }

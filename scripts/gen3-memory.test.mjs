@@ -105,11 +105,8 @@ test('internalToNationalSpeciesId maps Gen 3 Hoenn internal IDs to National Dex 
   assert.equal(internalToNationalSpeciesId(283), 258); // Mudkip
   assert.equal(internalToNationalSpeciesId(392), 280); // Ralts
   assert.equal(internalToNationalSpeciesId(406), 384); // Rayquaza
-  assert.equal(internalToNationalSpeciesId(411), 358); // Chimecho
-  assert.equal(SPECIES_NAMES[252], 'Treecko');
-  assert.equal(SPECIES_NAMES[255], 'Torchic');
-  assert.equal(SPECIES_NAMES[258], 'Mudkip');
-  assert.equal(SPECIES_NAMES[280], 'Ralts');
+  assert.equal(internalToNationalSpeciesId(411), 358);
+  assert.equal(Object.keys(SPECIES_NAMES).length, 0);
 });
 
 test('mapCoordsToRouteId maps Hoenn and Kanto overworld coordinates accurately', () => {
@@ -237,7 +234,7 @@ test('Gen3MemoryMonitor detects starter Mudkip, enforces real SET bit (0x15 bit 
 
   assert.equal(captures.length, 1);
   assert.equal(captures[0].speciesId, 258);
-  assert.equal(captures[0].speciesName, 'Mudkip');
+  assert.equal(captures[0].speciesName, 'Entidade #258');
   assert.equal(captures[0].nickname, 'SUS');
   assert.equal(captures[0].routeId, 16);
   assert.equal(captures[0].level, 7);
@@ -644,21 +641,21 @@ test('Gen 5 Unova routes catalog covers BW and B2W2 with unique IDs and offline 
 
   const bwRoutes = getGen5Routes('bw');
   const b2w2Routes = getGen5Routes('b2w2');
-  assert.ok(bwRoutes.length >= 35, 'BW should list Unova routes');
-  assert.ok(b2w2Routes.length >= 35, 'B2W2 should list Unova routes');
-  assert.ok(bwRoutes[0].name.includes('Nuvema Town'));
-  assert.ok(b2w2Routes[0].name.includes('Aspertia City'));
+  assert.ok(bwRoutes.length >= 35, 'BW should list clean-room area slots');
+  assert.ok(b2w2Routes.length >= 35, 'B2W2 should list clean-room area slots');
+  assert.match(bwRoutes[0].name, /^Área 01/);
+  assert.match(b2w2Routes[0].name, /^Área 01/);
 
   const bwIds = new Set(bwRoutes.map((r) => r.id));
   const b2w2Ids = new Set(b2w2Routes.map((r) => r.id));
   assert.equal(bwIds.size, bwRoutes.length);
   assert.equal(b2w2Ids.size, b2w2Routes.length);
 
-  assert.equal(getGen5SpeciesName(495), 'Snivy');
-  assert.equal(getGen5SpeciesName(635), 'Hydreigon');
-  assert.ok(getGen5SpeciesList().length >= 150);
+  assert.equal(getGen5SpeciesName(495), 'Entidade #495');
+  assert.equal(getGen5SpeciesName(635), 'Entidade #635');
+  assert.deepEqual(getGen5SpeciesList(), []);
 
-  const svgUri = buildGen5SpriteSvg(495, 'Snivy');
+  const svgUri = buildGen5SpriteSvg(495, 'Entidade #495');
   assert.ok(svgUri.startsWith('data:image/svg+xml;utf8,'));
 });
 
@@ -672,15 +669,15 @@ test('NDS pure helpers parse BW/B2W2 ROM headers, clamp stylus touch coords, and
     return buf;
   };
 
-  const blackHdr = parseNdsRomHeader(makeFakeNdsRom('POKEMON B', 'IRBO'));
+  const blackHdr = parseNdsRomHeader(makeFakeNdsRom('DUAL TITLE A', 'IRBO'));
   assert.equal(blackHdr.valid, true);
   assert.equal(blackHdr.gameVersion, 'bw');
-  assert.equal(blackHdr.gameName, 'Pokémon Black');
+  assert.equal(blackHdr.gameName, 'ROM Dual-Screen (IRB)');
 
-  const white2Hdr = parseNdsRomHeader(makeFakeNdsRom('POKEMON W2', 'IRDO'));
+  const white2Hdr = parseNdsRomHeader(makeFakeNdsRom('DUAL TITLE B', 'IRDO'));
   assert.equal(white2Hdr.valid, true);
   assert.equal(white2Hdr.gameVersion, 'b2w2');
-  assert.equal(white2Hdr.gameName, 'Pokémon White 2');
+  assert.equal(white2Hdr.gameName, 'ROM Dual-Screen (IRD)');
 
   const rect = { left: 100, top: 50, width: 256, height: 192 };
   const center = mapPointerToNdsTouch(228, 146, rect);

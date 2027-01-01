@@ -12,11 +12,11 @@ test('i18n translates PT-BR and EN keys cleanly with variable interpolation', ()
   assert.equal(translate('encountersTitle', 'en'), 'Encounters');
   assert.equal(
     translate('statsSummary', 'en', { open: 41, active: 1, dead: 0 }),
-    '41 open · 1 active · 0 dead'
+    '41 open · 1 active · 0 inactive'
   );
   assert.equal(
     translate('statsSummary', 'pt', { open: 41, active: 1, dead: 0 }),
-    '41 livres · 1 ativas · 0 mortas'
+    '41 livres · 1 ativas · 0 inativas'
   );
 
   // Every key in pt must also exist in en

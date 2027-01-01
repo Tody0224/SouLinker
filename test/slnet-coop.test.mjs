@@ -61,17 +61,9 @@ test('BPS1 patcher: createBpsPatch + applyBpsPatch round-trip with RLE and CRC32
   assert.throws(() => applyBpsPatch(source, badPatch, { verifySourceCrc: true }), /checksum do arquivo de patch/i);
 });
 
-test('public/patches/firered-coop-slnet.bps exists, has valid BPS1 CRC32, and targets retail FireRed v1.0 (0xdd88761c)', () => {
+test('Clean-room policy: copyrighted public/patches/firered-coop-slnet.bps is NOT bundled in repository', () => {
   const patchPath = path.resolve('public/patches/firered-coop-slnet.bps');
-  assert.ok(fs.existsSync(patchPath), 'firered-coop-slnet.bps deve existir');
-  const patch = new Uint8Array(fs.readFileSync(patchPath));
-  assert.equal(Buffer.from(patch.subarray(0, 4)).toString('ascii'), 'BPS1');
-
-  const view = new DataView(patch.buffer, patch.byteOffset + patch.length - 12, 12);
-  const sourceCrc = view.getUint32(0, true);
-  const patchCrc = view.getUint32(8, true);
-  assert.equal(sourceCrc, 0xdd88761c, 'Patch deve mirar FireRed (USA) v1.0 retail');
-  assert.equal(crc32(patch.subarray(0, patch.length - 4)), patchCrc, 'Patch CRC32 deve ser válido');
+  assert.equal(fs.existsSync(patchPath), false, 'firered-coop-slnet.bps não deve ser distribuído');
 });
 
 test('SouLinkerNetBridge: discovers SLNET001 mailbox, syncs poses, and relays wrap-around TX/RX packets', () => {
@@ -203,28 +195,42 @@ test('mgba-net.wasm single-core runtime boots compiled FireRed Co-op ROM and exp
   mod._sln_destroy();
 });
 
-test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBlock1 flags reader', async () => {
+test('Clean-room Radar Data Pack loader & Gen3MemoryMonitor firered_slnet live SaveBlock1 flags reader', async () => {
   const {
     FIRERED_MAP_META,
     FIRERED_SECTION_ITEMS,
+    importRadarDataPack,
+    clearRadarDataPack,
     formatRelativeItemPosition,
     getFireRedLocationItems
   } = await import('../public/js/data/firered-map-items.js');
   const { GEN3_OFFSETS, Gen3MemoryMonitor } = await import('../public/js/emulator/gen3-memory.js');
 
-  assert.ok(Object.keys(FIRERED_MAP_META).length >= 400, 'Deve mapear todos os mapas do FireRed');
-  assert.ok(Object.keys(FIRERED_SECTION_ITEMS).length >= 60, 'Deve agrupar cidades/rotas/cavernas');
+  clearRadarDataPack();
+  assert.equal(Object.keys(FIRERED_MAP_META).length, 0, 'Nenhum catálogo estático protegido deve vir pré-carregado');
+  assert.equal(Object.keys(FIRERED_SECTION_ITEMS).length, 0);
 
-  // Viridian City (group 3, num 1): ground Potion (flag 461), Gym hidden Macho Brace (flag 1189), Viridian Mart
-  const viridian = getFireRedLocationItems(3, 1);
-  assert.equal(viridian.sectionName, 'Viridian City');
-  assert.ok(viridian.ground.some((i) => i.item === 'Potion' && i.flag === 461));
-  assert.ok(viridian.hidden.some((i) => i.item === 'Macho Brace' && i.flag === 1189 && i.underfoot === true));
-  assert.ok(viridian.shops.some((s) => s.label === 'Viridian City Mart' && s.items.some((x) => x.item === 'Poké Ball' && x.price === 200)));
+  // Sem pacote importado, retorna descritor neutro de coordenadas
+  const emptyLoc = getFireRedLocationItems(3, 1);
+  assert.equal(emptyLoc.mapName, 'Mapa 3:1');
+  assert.deepEqual(emptyLoc.ground, []);
 
-  // Celadon City (group 3, num 6): Dept Store shops
-  const celadon = getFireRedLocationItems(3, 6);
-  assert.ok(celadon.shops.length >= 5, 'Celadon deve listar todos os balcões da Dept. Store');
+  // Importar pacote JSON local popula o radar dinamicamente
+  importRadarDataPack({
+    name: 'Pack Teste',
+    maps: { '3:1': { name: 'Área Teste', section: 'SEC_TEST', sectionName: 'Área Teste' } },
+    sections: {
+      SEC_TEST: {
+        ground: [{ item: 'Recurso A', flag: 461, x: 10, y: 12 }],
+        hidden: [{ item: 'Recurso B', flag: 1189, x: 12, y: 8, underfoot: true }]
+      }
+    }
+  });
+  const loadedLoc = getFireRedLocationItems(3, 1);
+  assert.equal(loadedLoc.sectionName, 'Área Teste');
+  assert.ok(loadedLoc.ground.some((i) => i.item === 'Recurso A' && i.flag === 461));
+  assert.ok(loadedLoc.hidden.some((i) => i.item === 'Recurso B' && i.flag === 1189 && i.underfoot === true));
+  clearRadarDataPack();
 
   // Compass relative direction helper
   assert.deepEqual(formatRelativeItemPosition(10, 10, 10, 10).label, 'No seu tile!');
@@ -252,7 +258,6 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   assert.equal(mon.isFlagSet(461), false);
   assert.equal(mon.isFlagSet(1189), false);
 
-  // Set Viridian Potion (461) and Hidden Macho Brace (1189) flags in SaveBlock1.flags (+0x0EE0)
   const flagsBase = sb1Off + GEN3_OFFSETS.firered_slnet.flagsOffset;
   ewram[flagsBase + (461 >> 3)] |= 1 << (461 & 7);
   ewram[flagsBase + (1189 >> 3)] |= 1 << (1189 & 7);
@@ -263,65 +268,16 @@ test('FireRed city items catalog & Gen3MemoryMonitor firered_slnet live SaveBloc
   assert.equal(mon.isFlagSet(1189, fb), true);
   assert.equal(mon.isFlagSet(462, fb), false);
 
-  // Live SaveBlock1.vars u16 reading on firered_slnet (+0x1000, VARS_START = 0x4000)
   const varsBase = sb1Off + GEN3_OFFSETS.firered_slnet.varsOffset;
-  const daisyVarId = 0x4058; // VAR_MAP_SCENE_PALLET_TOWN_RIVALS_HOUSE
+  const daisyVarId = 0x4058;
   assert.equal(mon.getVar(daisyVarId), 0);
   ewram[varsBase + (daisyVarId - 0x4000) * 2] = 2;
   const vb = mon.readSaveVarsBlock();
   assert.ok(vb && vb.length === 512);
   assert.equal(mon.getVar(daisyVarId, vb), 2);
 
-  // Oak's Lab starter Poké Balls & other non-item Poké Balls must NOT appear as ground items,
-  // while Pallet Town NPC gifts (Daisy Town Map + Prof. Oak 5 Poké Balls) MUST be tracked
-  const pallet = getFireRedLocationItems(3, 0);
-  assert.equal(pallet.sectionName, 'Pallet Town');
-  assert.equal(pallet.ground.length, 0, 'Pallet Town / Oak Lab não deve listar as Poké Balls dos iniciais como itens de chão');
-  const daisyGift = pallet.npcs.find((n) => n.npc === 'Daisy' && n.item === 'Town Map');
-  assert.ok(daisyGift && daisyGift.x === 5 && daisyGift.y === 4 && daisyGift.var === 0x4058 && daisyGift.varMin === 2);
-  const oakGift = pallet.npcs.find((n) => n.npc === 'Prof. Oak' && n.item === 'Poké Ball' && n.qty === 5);
-  assert.ok(oakGift && oakGift.flag === 0x829);
-
-  // Celadon Thirsty Girl 3 TMs & exact TM move names from sTMHMMoves[]
-  assert.ok(celadon.npcs.some((n) => n.npc === 'Garota com Sede' && n.item === 'TM16 (Light Screen)'));
-  assert.ok(celadon.npcs.some((n) => n.npc === 'Garota com Sede' && n.item === 'TM20 (Safeguard)'));
-  assert.ok(celadon.npcs.some((n) => n.npc === 'Garota com Sede' && n.item === 'TM33 (Reflect)'));
-  assert.ok(celadon.npcs.some((n) => n.npc === 'Erika' && n.item === 'TM19 (Giga Drain)'));
-  assert.ok(viridian.npcs.some((n) => n.npc === 'Giovanni' && n.item === 'TM26 (Earthquake)'));
-
-  // Every extracted NPC gift must have either a SaveBlock1 flag or var tracker
-  const allNpcs = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.npcs || []);
-  assert.ok(allNpcs.length >= 45, 'Deve extrair todos os NPCs que dão itens em Kanto/Sevii');
-  assert.equal(allNpcs.filter((n) => n.flag == null && n.var == null).length, 0, 'Todo NPC presenteador deve ter flag ou var rastreável');
-
-  // In-game trades (9), move tutors (16), utility services (9), static/legendary encounters (9), and Game Corner Coin shops
-  const allTrades = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.trades || []);
-  const allTutors = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.tutors || []);
-  const allServices = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.services || []);
-  const allStatics = Object.values(FIRERED_SECTION_ITEMS).flatMap((s) => s.statics || []);
-  assert.equal(allTrades.length, 9, 'FireRed deve conter todas as 9 trocas com NPCs');
-  assert.equal(allTrades.filter((t) => t.flag == null).length, 0, 'Toda troca deve ter FLAG_DID_*_TRADE');
-  assert.ok(allTrades.some((t) => t.give === 'Spearow' && t.receive === "Farfetch'd" && t.heldItem === 'Stick'));
-
-  assert.equal(allTutors.length, 16, 'FireRed deve conter todos os 16 Move Tutors');
-  assert.equal(allTutors.filter((t) => t.flag == null).length, 0, 'Todo Move Tutor deve ter flag de uso');
-  assert.ok(allTutors.some((t) => t.move === 'Rock Slide') && allTutors.some((t) => t.move === 'Dream Eater'));
-
-  assert.ok(allServices.length >= 9, 'Deve listar serviços (Move Deleter, Move Relearner, Name Rater, Day-Care, Fósseis, etc.)');
-  assert.ok(allServices.some((s) => s.npc === 'Move Deleter') && allServices.some((s) => s.npc === 'Move Relearner'));
-  assert.ok(celadon.shops.some((s) => s.currency === 'coins' && s.items.some((x) => x.item === 'TM24 (Thunderbolt)' && x.price === 4000)));
-
-  assert.equal(allStatics.length, 9, 'Deve listar os 9 encontros fixos e lendários');
-  assert.equal(allStatics.filter((st) => st.flag == null).length, 0, 'Todo encontro fixo/lendário deve ter FLAG_HIDE_*');
-  assert.ok(allStatics.some((st) => st.species === 'Zapdos' && st.legendary) && allStatics.some((st) => st.species === 'Snorlax' && st.level === 30));
-
-  // Rocket Hideout B4F key items (Silph Scope, Lift Key) must remain cleanly named
-  const hideout = getFireRedLocationItems(1, 45);
-  assert.ok(hideout.ground.some((i) => i.item === 'Silph Scope'), 'Silph Scope deve permanecer nos itens do Rocket Hideout');
-  assert.ok(hideout.ground.some((i) => i.item === 'Lift Key'), 'Lift Key deve permanecer nos itens do Rocket Hideout');
-
-  // UI contract
-  const html = fs.readFileSync(path.resolve('public/index.html'), 'utf8');
+  // UI contract on /play
+  const html = fs.readFileSync(path.resolve('public/play.html'), 'utf8');
   const appJs = fs.readFileSync(path.resolve('public/js/app.js'), 'utf8');
   assert.ok(html.includes('data-right-tab="items"'));
   assert.ok(html.includes('data-right-tab="stats"'));
@@ -343,10 +299,10 @@ test('FireRed Co-op SLNET ROM: auto-selects firered_slnet layout, detects Squirt
   const { encodeGbaString } = await import('../public/js/data/routes-gen3.js');
   const { hasSlNetMailboxInEwram, isFireRedSlNetRom } = await import('../public/js/emulator/mgba-bridge.js');
 
-  // Verify Kanto routes resolve for firered_slnet
+  // Verify Profile B routes resolve for firered_slnet (route 88)
   const kantoRoutes = getRoutesForGame('firered_slnet');
   const pallet = kantoRoutes.find((r) => r.id === 88);
-  assert.ok(pallet && /Pallet Town/i.test(pallet.name), 'firered_slnet deve resolver rotas de Kanto (Pallet Town = 88)');
+  assert.ok(pallet && pallet.id === 88, 'firered_slnet deve resolver área #88');
 
   // Build authentic encrypted Gen 3 100-byte Squirtle ("BUBS", Lv5, Quiet nature, Pallet Town = 88)
   const pid = 17 + 25 * 24 * 7; // pid % 25 === 17 (Quiet), pid % 24 === 17 ('EMAG' -> E=0, M=1, A=2, G=3)
@@ -451,7 +407,7 @@ test('FireRed Co-op SLNET ROM: auto-selects firered_slnet layout, detects Squirt
 
   assert.equal(captures.length, 1, 'Squirtle BUBS deve disparar onNewCapture imediatamente');
   assert.equal(captures[0].speciesId, 7);
-  assert.equal(captures[0].speciesName, 'Squirtle');
+  assert.equal(captures[0].speciesName, 'Entidade #7');
   assert.equal(captures[0].nickname, 'BUBS');
   assert.equal(captures[0].routeId, 88);
   assert.equal(captures[0].nature.name, 'Quiet');

@@ -2,792 +2,425 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
-  <title>Soulinker</title>
-  <meta name="description" content="Soulinker — Jogue Pokémon GBA e Nintendo DS com amigos em tempo real." />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>SouLinker — Emulador Co-op para Portáteis</title>
+  <meta name="description" content="SouLinker — Emulador cooperativo de portáteis 32-bit e Dual-Screen em tempo real para PC (Web/PWA) e App Android independente." />
+  <meta property="og:title" content="SouLinker — Emulador Co-op para Portáteis" />
+  <meta property="og:description" content="Jogue suas próprias ROMs portáteis em modo cooperativo online, Link Cable, randomizer por seed e patches locais (.bps/.ips)." />
+  <meta property="og:type" content="website" />
+  <meta name="theme-color" content="#080A0E" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="SouLinker" />
+  <link rel="manifest" href="/manifest.webmanifest" />
   <link rel="icon" type="image/png" href="/assets/soulinker-icon.png" />
-  <link rel="stylesheet" href="/css/styles.css" />
+  <link rel="apple-touch-icon" sizes="180x180" href="/apple-touch-icon.png" />
+  <link rel="stylesheet" href="/css/portal.css" />
 </head>
-<body>
-  <!-- Fallback SVG sem blur (os shaders WebGL reais — Bilinear Afiada, xBR, HQx e Correção de Cor GBA — rodam em GPU) -->
-  <svg width="0" height="0" style="position:absolute;width:0;height:0;overflow:hidden;pointer-events:none" aria-hidden="true" focusable="false">
-    <defs>
-      <filter id="sl-shader-sharp2x" color-interpolation-filters="sRGB">
-        <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" />
-      </filter>
-      <filter id="sl-shader-sharp3x" color-interpolation-filters="sRGB">
-        <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" />
-      </filter>
-      <filter id="sl-shader-sharp4x" color-interpolation-filters="sRGB">
-        <feColorMatrix type="matrix" values="1 0 0 0 0  0 1 0 0 0  0 0 1 0 0  0 0 0 1 0" />
-      </filter>
-    </defs>
-  </svg>
-  <!-- Alça retrátil estilo MyBoy! para abrir/recolher barras e abas no celular -->
-  <button id="mobile-menu-fab" class="mobile-menu-fab" type="button" aria-label="Abrir ou recolher menu" aria-expanded="false">
-    <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true">
-      <line x1="4" y1="7" x2="20" y2="7"></line>
-      <line x1="4" y1="12" x2="20" y2="12"></line>
-      <line x1="4" y1="17" x2="20" y2="17"></line>
-    </svg>
-    <span>Menu</span>
-  </button>
-  <div id="mobile-drawer-backdrop" class="mobile-drawer-backdrop hidden" aria-hidden="true"></div>
-  <header class="topbar">
-    <div class="topbar-left">
-      <button id="toggle-left-btn" class="toolbar-btn hidden" type="button" data-i18n="routesBtn" data-i18n-title="routesBtnTitle" title="Recolher ou expandir painel de rotas" aria-label="Alternar painel de rotas">
-        Rotas
-      </button>
+<body class="portal-body">
+  <div class="offline-strip hidden" data-offline-banner role="status" aria-live="polite">
+    Modo offline ativo — o emulador local continua funcionando com seus arquivos e saves locais.
+  </div>
 
-      <div class="brand">
-        <img src="/assets/soulinker-icon.png" alt="Logo Soulinker" class="brand-logo" width="32" height="32" />
-        <strong class="brand-name">Soulinker</strong>
+  <header class="portal-header">
+    <div class="portal-container header-inner">
+      <a href="/" class="portal-brand" aria-label="SouLinker início">
+        <img src="/assets/soulinker-icon.png" alt="SouLinker" width="32" height="32" />
+        <span>SouLinker</span>
+      </a>
+
+      <nav class="portal-nav" aria-label="Navegação principal">
+        <a href="#recursos">Recursos</a>
+        <a href="#downloads">Downloads</a>
+        <a href="#plataformas">Plataformas</a>
+        <a href="/privacy.html">Privacidade</a>
+        <a href="/legal.html">Licenças</a>
+      </nav>
+
+      <div class="header-actions">
+        <button type="button" class="portal-btn portal-btn-secondary hidden" data-pwa-install-btn>
+          Instalar PWA
+        </button>
+        <a href="/play" class="portal-btn portal-btn-primary">Abrir Emulador PC</a>
       </div>
-
-      <span class="topbar-divider" aria-hidden="true"></span>
-
-      <div class="session-meta" aria-live="polite">
-        <span id="header-room-title" class="meta-primary">Sem Sala</span>
-        <span class="meta-sep" aria-hidden="true">·</span>
-        <span id="header-format-badge" class="meta-secondary">Modo Cooperativo</span>
-        <span id="header-team-sep" class="meta-sep hidden" aria-hidden="true">·</span>
-        <span id="header-team-badge" class="meta-secondary hidden">Time -</span>
-      </div>
-    </div>
-
-    <div class="topbar-right">
-      <span id="rom-status-pill" class="rom-meta-text">Nenhum jogo</span>
-      <span id="conn-status" class="conn-indicator conn-offline">
-        <span class="conn-dot" aria-hidden="true"></span>
-        <span class="conn-label"></span>
-      </span>
-      <button id="lang-toggle-btn" class="toolbar-btn lang-toggle-btn" type="button" data-i18n-title="langBtnTitle" title="Alternar idioma (Português / English)" aria-label="Alternar idioma">
-        PT-BR
-      </button>
-      <button id="open-lobby-btn" class="btn-primary" type="button" data-i18n="roomBtn">Sala</button>
-      <button id="toggle-right-btn" class="toolbar-btn" type="button" data-i18n="panelBtn" data-i18n-title="panelBtnTitle" title="Recolher ou expandir painel lateral" aria-label="Alternar painel lateral">
-        Painel
-      </button>
-      <button id="mobile-hide-chrome-btn" class="toolbar-btn mobile-only-btn" type="button" aria-label="Recolher barras">
-        ✕
-      </button>
     </div>
   </header>
 
-  <main id="workspace" class="workspace left-collapsed">
-    <!-- Painel Esquerdo: Monitor de Rotas & Encontros Nativos da ROM (retrátil no celular) -->
-    <aside class="sidebar sidebar-left" aria-label="Monitor de Rotas">
-      <div id="routes-panel-header" class="panel-header hidden">
-        <div class="panel-header-top">
-          <h3 data-i18n="encountersTitle">Encontros</h3>
-          <div class="panel-header-actions">
-            <button id="close-left-drawer-btn" class="icon-btn mobile-drawer-close" type="button" aria-label="Fechar rotas">✕</button>
-          </div>
-        </div>
-        <span id="route-stats-summary" class="sub-caption" data-i18n="chooseGamePrompt">Escolha um jogo para acompanhar suas rotas</span>
-      </div>
+  <main>
+    <section class="hero-section">
+      <div class="portal-container hero-grid">
+        <div class="hero-copy">
+          <p class="hero-kicker">EMULADOR CO-OP CLEAN-ROOM · WEB &amp; ANDROID</p>
+          <h1>Jogue portáteis clássicos em <span>Co-op Online</span> no navegador ou celular.</h1>
+          <p class="hero-lead">
+            Carregue seus próprios arquivos locais <code>.gba</code> ou <code>.nds</code>, aplique patches
+            <code>.bps</code> / <code>.ips</code> na memória e sincronize partidas cooperativas com amigos em
+            tempo real — sem downloads pesados e sem conteúdo proprietário embutido.
+          </p>
 
-      <div id="routes-panel-controls" class="route-controls hidden">
-        <div class="filter-tabs" role="tablist" aria-label="Filtro de rotas">
-          <button class="filter-btn active" type="button" data-route-filter="CURRENT" data-i18n="tabCurrentRoute">Rota Atual</button>
-          <button class="filter-btn" type="button" data-route-filter="ALL" data-i18n="tabAllRoutes">Todas</button>
-          <button class="filter-btn" type="button" data-route-filter="DEAD" data-i18n="tabDeadRoutes">Cemitério</button>
-        </div>
-        <input id="route-search" class="hidden" type="search" data-i18n-placeholder="searchRoutePlaceholder" placeholder="Buscar rota..." aria-label="Buscar rota" />
-      </div>
-
-      <div id="routes-list" class="scroll-area hidden"></div>
-    </aside>
-
-    <!-- Centro: Consoles Indigo Clássicos (GBA / Nintendo DS) + Barra de Ações -->
-    <section class="emulator-stage" aria-label="Console">
-      <div class="screen-wrapper">
-        <!-- Console GBA Indigo Clássico (AGB-001 × SouLinker) -->
-        <div id="gba-shell" class="gba-shell">
-          <div class="gba-shoulders" aria-hidden="true">
-            <span class="gba-shoulder gba-shoulder-l">L</span>
-            <span class="gba-shoulder gba-shoulder-r">R</span>
-          </div>
-
-          <div class="gba-body">
-            <div class="gba-shell-grip gba-grip-left" aria-hidden="true">
-              <div class="gba-dpad-sculpt">
-                <span class="gba-dpad-v"></span>
-                <span class="gba-dpad-h"></span>
-                <span class="gba-dpad-pivot"></span>
-              </div>
-              <div class="gba-meta-pills">
-                <span class="gba-pill-wrap"><span class="gba-rubber-pill"></span><em>START</em></span>
-                <span class="gba-pill-wrap"><span class="gba-rubber-pill"></span><em>SELECT</em></span>
-              </div>
-            </div>
-
-            <div class="gba-lens">
-              <div class="gba-lens-top">
-                <div class="gba-power-group" title="Energia">
-                  <span id="power-led" class="gba-power-led" aria-hidden="true"></span>
-                  <span class="gba-power-text">POWER</span>
-                </div>
-                <div id="coop-hud-status" class="coop-hud-status hidden"></div>
-              </div>
-
-              <div class="gba-viewport">
-                <canvas id="gba-screen" width="240" height="160" tabindex="0" data-testid="gba-screen"></canvas>
-                <canvas id="coop-overlay" width="240" height="160" data-testid="coop-overlay" aria-hidden="true"></canvas>
-                <canvas id="coop-battle-screen" class="coop-battle-screen hidden" width="240" height="160" data-testid="coop-battle-screen" aria-hidden="true"></canvas>
-                <div id="coop-battle-turn-banner" class="coop-battle-turn-banner hidden" aria-live="polite"></div>
-
-                <div id="ff-hud-badge" class="ff-hud-badge hidden" title="Fast Forward ativo">FF 3x</div>
-
-                <div id="rom-overlay" class="rom-overlay">
-                  <div class="rom-card">
-                    <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
-                    <h2 id="gba-rom-overlay-title" data-i18n="loadGbaRomTitle">Carregar ROM de Pokémon (.gba)</h2>
-                    <p id="gba-rom-overlay-desc" data-i18n="loadGbaRomDesc">Carregue sua ROM de Pokémon (.gba) para jogar.</p>
-                    <input id="rom-file-input" type="file" accept=".gba" hidden />
-                    <input id="sav-file-input" type="file" accept=".sav" hidden />
-                    <p id="gba-randomizer-note" class="rom-randomizer-note hidden"></p>
-                    <div class="rom-actions">
-                      <button id="select-rom-btn" class="btn-primary" type="button" data-i18n="selectGbaRomBtn">Selecionar ROM .gba</button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-
-              <div class="gba-lens-footer">
-                <span class="gba-wordmark">GAME BOY <em>ADVANCE</em></span>
-              </div>
-            </div>
-
-            <div class="gba-shell-grip gba-grip-right" aria-hidden="true">
-              <div class="gba-ab-cluster">
-                <span class="gba-face-btn gba-face-b">B</span>
-                <span class="gba-face-btn gba-face-a">A</span>
-              </div>
-              <div class="gba-speaker-grille">
-                <span></span><span></span><span></span><span></span><span></span>
-              </div>
-            </div>
-          </div>
-        </div>
-
-        <!-- Console Nintendo DS Indigo Translúcido (Vertical Clássico + Lado a Lado) -->
-        <div id="nds-shell" class="nds-shell hidden" data-layout="vertical" data-testid="nds-shell">
-          <div class="nds-lid-top">
-            <div class="nds-speaker-col" aria-hidden="true">
-              <svg class="nds-speaker-svg" width="16" height="28" viewBox="0 0 16 28" fill="none">
-                <circle cx="5" cy="5" r="1.4" fill="currentColor" />
-                <circle cx="11" cy="5" r="1.4" fill="currentColor" />
-                <circle cx="5" cy="11" r="1.4" fill="currentColor" />
-                <circle cx="11" cy="11" r="1.4" fill="currentColor" />
-                <circle cx="5" cy="17" r="1.4" fill="currentColor" />
-                <circle cx="11" cy="17" r="1.4" fill="currentColor" />
-                <circle cx="8" cy="23" r="1.4" fill="currentColor" />
-              </svg>
-            </div>
-
-            <div class="nds-lens nds-lens-top">
-              <div class="nds-viewport nds-viewport-top">
-                <canvas id="nds-screen-top" width="256" height="192" tabindex="0" data-testid="nds-screen-top"></canvas>
-              </div>
-              <div class="nds-lens-footer">
-                <span class="nds-wordmark">NINTENDO <em>DS</em></span>
-                <span id="nds-coop-hud-status" class="coop-hud-status hidden"></span>
-              </div>
-            </div>
-
-            <div class="nds-speaker-col" aria-hidden="true">
-              <svg class="nds-speaker-svg" width="16" height="28" viewBox="0 0 16 28" fill="none">
-                <circle cx="5" cy="5" r="1.4" fill="currentColor" />
-                <circle cx="11" cy="5" r="1.4" fill="currentColor" />
-                <circle cx="5" cy="11" r="1.4" fill="currentColor" />
-                <circle cx="11" cy="11" r="1.4" fill="currentColor" />
-                <circle cx="5" cy="17" r="1.4" fill="currentColor" />
-                <circle cx="11" cy="17" r="1.4" fill="currentColor" />
-                <circle cx="8" cy="23" r="1.4" fill="currentColor" />
-              </svg>
-            </div>
-          </div>
-
-          <div class="nds-hinge" aria-hidden="true">
-            <div class="nds-hinge-cap nds-hinge-left"></div>
-            <div class="nds-hinge-center">
-              <span class="nds-mic-group">
-                <span class="nds-mic-dot"></span>
-                <span class="nds-hinge-label">MIC</span>
-              </span>
-              <span class="nds-power-group" title="Energia">
-                <span id="nds-power-led" class="gba-power-led"></span>
-                <span class="gba-power-text">POWER</span>
-              </span>
-            </div>
-            <div class="nds-hinge-cap nds-hinge-right"></div>
-          </div>
-
-          <div class="nds-base-bottom">
-            <div class="nds-grip nds-grip-left" aria-hidden="true">
-              <svg class="gba-grip-svg" width="24" height="24" viewBox="0 0 24 24" fill="none">
-                <path d="M9 3h6v6h6v6h-6v6H9v-6H3V9h6V3Z" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.2" stroke-linejoin="round" />
-                <circle cx="12" cy="12" r="2.2" fill="currentColor" fill-opacity="0.18" />
-              </svg>
-            </div>
-
-            <div class="nds-lens nds-lens-bottom">
-              <div class="nds-viewport nds-viewport-bottom">
-                <canvas id="nds-screen-bottom" width="256" height="192" data-testid="nds-screen-bottom"></canvas>
-                <span id="nds-touch-ripple" class="nds-touch-ripple" aria-hidden="true"></span>
-              </div>
-              <div class="nds-touch-footer">
-                <span class="nds-touch-caption">TELA SENSÍVEL AO TOQUE · STYLUS</span>
-              </div>
-            </div>
-
-            <div class="nds-grip nds-grip-right" aria-hidden="true">
-              <svg class="gba-grip-svg" width="26" height="44" viewBox="0 0 26 44" fill="none">
-                <circle cx="13" cy="6" r="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.1" />
-                <circle cx="6" cy="13" r="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.1" />
-                <circle cx="20" cy="13" r="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.1" />
-                <circle cx="13" cy="20" r="4" fill="currentColor" fill-opacity="0.16" stroke="currentColor" stroke-opacity="0.34" stroke-width="1.1" />
-                <rect x="8" y="30" width="10" height="3" rx="1.5" fill="currentColor" fill-opacity="0.24" />
-                <rect x="8" y="36" width="10" height="3" rx="1.5" fill="currentColor" fill-opacity="0.24" />
-              </svg>
-            </div>
-          </div>
-
-          <div id="nds-rom-overlay" class="rom-overlay nds-rom-overlay">
-            <div class="rom-card">
-              <img src="/assets/soulinker-logo-full.png" alt="Soulinker" class="rom-card-logo" />
-              <h2 id="nds-rom-overlay-title" data-i18n="loadNdsRomTitle">Carregar ROM de Nintendo DS (.nds)</h2>
-              <p id="nds-rom-overlay-desc" data-i18n="loadNdsRomDesc">Carregue sua ROM de Pokémon Black / White 1 ou 2 (.nds) para jogar.</p>
-              <input id="nds-rom-file-input" type="file" accept=".nds" hidden />
-              <input id="nds-sav-file-input" type="file" accept=".sav,.dsv" hidden />
-              <p id="nds-randomizer-note" class="rom-randomizer-note hidden"></p>
-              <div id="nds-loading-status" class="nds-loading-status hidden" aria-live="polite"></div>
-              <div class="rom-actions">
-                <button id="select-nds-rom-btn" class="btn-primary" type="button" data-i18n="selectNdsRomBtn">Selecionar ROM .nds</button>
-              </div>
-            </div>
-          </div>
-        </div>
-      </div>
-
-      <!-- Controle Virtual Touch estilo MyBoy! (exibido apenas no celular/touch) -->
-      <div id="touch-gamepad" class="touch-gamepad" data-console="gba" aria-label="Controles virtuais">
-        <div class="touch-shoulders">
-          <button type="button" class="touch-btn touch-shoulder" data-touch-btn="L" aria-label="Botão L">L</button>
-          <button type="button" class="touch-btn touch-shoulder" data-touch-btn="R" aria-label="Botão R">R</button>
-        </div>
-
-        <div class="touch-main-row">
-          <div class="touch-dpad" data-touch-dpad aria-label="Direcional D-Pad">
-            <div class="dpad-arm dpad-up" data-dpad-arm="Up"></div>
-            <div class="dpad-arm dpad-down" data-dpad-arm="Down"></div>
-            <div class="dpad-arm dpad-left" data-dpad-arm="Left"></div>
-            <div class="dpad-arm dpad-right" data-dpad-arm="Right"></div>
-            <div class="dpad-center"></div>
-          </div>
-
-          <div class="touch-face-cluster" aria-label="Botões de ação">
-            <button type="button" class="touch-btn touch-face touch-btn-x" data-touch-btn="X" aria-label="Botão X">X</button>
-            <button type="button" class="touch-btn touch-face touch-btn-y" data-touch-btn="Y" aria-label="Botão Y">Y</button>
-            <button type="button" class="touch-btn touch-face touch-btn-b" data-touch-btn="B" aria-label="Botão B">B</button>
-            <button type="button" class="touch-btn touch-face touch-btn-a" data-touch-btn="A" aria-label="Botão A">A</button>
-          </div>
-        </div>
-
-        <div class="touch-meta-row">
-          <button type="button" class="touch-btn touch-pill-btn" data-touch-btn="Select" aria-label="Select">SELECT</button>
-          <button type="button" class="touch-btn touch-pill-btn" data-touch-btn="Start" aria-label="Start">START</button>
-        </div>
-      </div>
-
-      <!-- Barra de Controles Rápidos do Emulador (retrátil no celular) -->
-      <div class="emu-toolbar">
-        <div class="emu-toolbar-group">
-          <button id="open-controls-btn" class="btn-xs" type="button" data-i18n="controlsBtn" data-i18n-title="controlsBtnTitle" title="Configurar teclas do controle">Controles</button>
-
-          <button id="toggle-touch-pad-btn" class="btn-xs mobile-only-btn active" type="button" title="Exibir ou ocultar controles na tela">
-            Pad: On
-          </button>
-
-          <div id="ff-control-group" class="ff-control-group" title="Acelerar jogo">
-            <button id="ff-toggle-btn" class="btn-xs btn-ff" type="button" title="Ativar ou desativar velocidade acelerada">FF: 1x</button>
-            <select id="ff-speed-select" class="ff-select" aria-label="Velocidade" title="Velocidade">
-              <option value="2">2x</option>
-              <option value="3" selected>3x</option>
-              <option value="4">4x</option>
-              <option value="6">6x</option>
-              <option value="8">8x</option>
-              <option value="10">10x</option>
-            </select>
-          </div>
-
-          <button id="nds-layout-btn" class="btn-xs hidden" type="button" title="Alternar entre telas verticais e lado a lado">
-            Layout: Vertical
-          </button>
-
-          <button id="nds-pause-btn" class="btn-xs hidden" type="button" data-i18n="pauseBtn" title="Pausar ou continuar o jogo">
-            Pausar
-          </button>
-
-          <div class="dropdown-container">
-            <button id="tools-menu-btn" type="button" class="btn-xs dropdown-btn" data-i18n="saveMenuBtn" data-i18n-title="saveMenuTitle" title="Opções de save e ROM">Save ▾</button>
-            <div id="tools-dropdown-menu" class="dropdown-menu hidden">
-              <button type="button" id="change-rom-btn" class="dropdown-item" data-i18n="changeRomBtn">⟳ Trocar ROM</button>
-              <div class="dropdown-divider" role="separator"></div>
-              <button type="button" id="import-sav-btn" class="dropdown-item" data-i18n="importSavBtn">↑ Importar .sav</button>
-              <button type="button" id="export-sav-btn" class="dropdown-item" data-i18n="exportSavBtn">↓ Exportar .sav</button>
-              <div class="dropdown-divider" role="separator"></div>
-              <button type="button" id="erase-save-btn" class="dropdown-item dropdown-item-danger" data-i18n="eraseSaveBtn">✕ Apagar save da ROM</button>
-            </div>
-          </div>
-
-          <button id="toggle-coop-overlay-btn" class="btn-xs btn-coop-toggle hidden" type="button" title="Exibir ou ocultar o parceiro sobre o mapa">
-            Parceiro: Oculto
-          </button>
-
-          <div class="volume-control-group" title="Volume">
-            <button id="volume-mute-btn" class="volume-mute-btn" type="button" aria-label="Silenciar ou ativar som" title="Silenciar / Ativar som">
-              <svg id="volume-icon-on" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <path d="M15.54 8.46a5 5 0 0 1 0 7.07"></path>
-                <path d="M19.07 4.93a10 10 0 0 1 0 14.14"></path>
-              </svg>
-              <svg id="volume-icon-off" class="hidden" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
-                <polygon points="11 5 6 9 2 9 2 15 6 15 11 19 11 5"></polygon>
-                <line x1="23" y1="9" x2="17" y2="15"></line>
-                <line x1="17" y1="9" x2="23" y2="15"></line>
-              </svg>
+          <div class="hero-cta-row">
+            <a href="/play" class="portal-btn portal-btn-primary">Jogar no PC (Web)</a>
+            <a href="/mobile" class="portal-btn portal-btn-mint">Abrir App Mobile</a>
+            <button type="button" class="portal-btn portal-btn-secondary hidden" data-pwa-install-btn>
+              Instalar App (PWA)
             </button>
-            <input id="volume-slider" class="volume-slider" type="range" min="0" max="100" step="1" value="60" aria-label="Volume" />
-            <span id="volume-value" class="volume-value mono">60%</span>
           </div>
+
+          <div class="hero-facts">
+            <div class="hero-fact">
+              <strong>32-bit &amp; Dual-Screen</strong>
+              <span>Núcleos WASM de baixa latência no dispositivo</span>
+            </div>
+            <div class="hero-fact">
+              <strong>Co-op &amp; Link Cable</strong>
+              <span>Salas sincronizadas, batalhas 2v2 e radar em tempo real</span>
+            </div>
+            <div class="hero-fact">
+              <strong>100% Local &amp; Privado</strong>
+              <span>ROMs, saves e patches nunca saem do seu aparelho</span>
+            </div>
+          </div>
+        </div>
+
+        <aside class="hero-stage-card" aria-label="Especificações técnicas do SouLinker">
+          <div class="stage-bar">
+            <span class="stage-status">
+              <span class="stage-dot" aria-hidden="true"></span>
+              SOULINKER ENGINE v3.0
+            </span>
+            <span>WASM · WebGL · WebSocket</span>
+          </div>
+          <div class="stage-body">
+            <div class="stage-logo-wrap">
+              <img src="/assets/soulinker-logo-full.png" alt="Logo SouLinker" />
+            </div>
+            <dl class="stage-specs">
+              <div class="spec-tile">
+                <dt>Formatos locais</dt>
+                <dd>.gba · .nds · .sav</dd>
+              </div>
+              <div class="spec-tile">
+                <dt>Patcher universal</dt>
+                <dd>.bps &amp; .ips em RAM</dd>
+              </div>
+              <div class="spec-tile">
+                <dt>Shaders GPU</dt>
+                <dd>Bilinear, xBR, HQx, LCD</dd>
+              </div>
+              <div class="spec-tile">
+                <dt>Modos Co-op</dt>
+                <dd>SLNET · Link 4P · Solo</dd>
+              </div>
+            </dl>
+          </div>
+        </aside>
+      </div>
+    </section>
+
+    <section id="recursos" class="portal-section">
+      <div class="portal-container">
+        <div class="section-header">
+          <p class="section-kicker">ARQUITETURA MODULAR</p>
+          <h2>Tudo o que você precisa para emulação cooperativa limpa e rápida</h2>
+          <p>
+            Projetado para rodar localmente com máxima fidelidade de vídeo, áudio e memória, mantendo controle
+            total sobre seus arquivos e saves.
+          </p>
+        </div>
+
+        <div class="features-grid">
+          <article class="feature-card">
+            <span class="feature-code">01 / CO-OP</span>
+            <h3>Salas Online &amp; SLNET</h3>
+            <p>
+              Crie salas com código fixo, sincronize coordenadas no mapa, regras da run e partidas cooperativas
+              em tempo real com seus amigos.
+            </p>
+          </article>
+
+          <article class="feature-card accent-mint">
+            <span class="feature-code">02 / PATCHER</span>
+            <h3>Patcher Universal .BPS / .IPS</h3>
+            <p>
+              Aplique patches da comunidade diretamente sobre a sua ROM em memória sem precisar de programas
+              externos no PC ou celular.
+            </p>
+          </article>
+
+          <article class="feature-card">
+            <span class="feature-code">03 / VÍDEO</span>
+            <h3>Shaders WebGL em GPU</h3>
+            <p>
+              Escolha entre Pixel Puro, Bilinear Afiada, xBR, HQx ou Grade LCD com correção de cor dedicada para
+              telas portáteis.
+            </p>
+          </article>
+
+          <article class="feature-card accent-mint">
+            <span class="feature-code">04 / EXTRATOR</span>
+            <h3>Leitura Automática da ROM</h3>
+            <p>
+              Nomes de áreas, sprites, encontros, lojas e itens do radar são lidos diretamente da sua ROM em
+              memória — tudo automático, sem arquivos extras nem servidores externos.
+            </p>
+          </article>
         </div>
       </div>
     </section>
 
-    <!-- Painel Direito: Co-op / Times, Regras e Histórico (retrátil no celular) -->
-    <aside class="sidebar sidebar-right" aria-label="Sala e Regras">
-      <div class="tab-bar" role="tablist">
-        <button id="right-tab-group-btn" class="tab-btn active" type="button" data-right-tab="teams" data-i18n="rightTabCoop">Co-op</button>
-        <button class="tab-btn" type="button" data-right-tab="items" data-i18n="rightTabItems" title="Radar de itens no chão, escondidos e lojas">Radar</button>
-        <button class="tab-btn" type="button" data-right-tab="stats" data-i18n="rightTabStats" title="EVs, IVs e Nature da equipe">EV/IV</button>
-        <button class="tab-btn" type="button" data-right-tab="rules" data-i18n="rightTabRules" title="Regras da sala">Regras</button>
-        <button class="tab-btn" type="button" data-right-tab="audit" data-i18n="rightTabLog" title="Histórico da sessão">Log</button>
-        <button id="close-right-drawer-btn" class="icon-btn mobile-drawer-close" type="button" aria-label="Fechar painel">✕</button>
+    <section id="downloads" class="portal-section">
+      <div class="portal-container">
+        <div class="section-header">
+          <p class="section-kicker">APLICATIVO DESKTOP NATIVO</p>
+          <h2>Baixe o SouLinker para Windows e Linux</h2>
+          <p>
+            Rode em janela nativa 100% offline, com saves gravados direto em pasta local no disco, tela cheia
+            (<code>F11</code>) e suporte automático a controles USB/Bluetooth.
+          </p>
+        </div>
+
+        <div class="download-spotlight">
+          <div class="download-spotlight-copy">
+            <p id="detected-os-hint" class="download-meta-line">Versão 3.0.0 · 64-bit · Electron · 100% Offline</p>
+            <h3>Programa Desktop pronto para jogar no PC</h3>
+            <p>
+              Mesmo núcleo WebAssembly de baixa latência da versão Web, agora empacotado com pasta real de saves
+              (<code>SouLinker/Saves</code>) e conexão imediata com salas Co-op online.
+            </p>
+            <div class="download-spotlight-actions">
+              <button type="button" id="primary-desktop-download-btn" class="portal-btn portal-btn-primary">
+                Baixar para Windows (.exe)
+              </button>
+              <a href="#guia-linux" class="portal-btn portal-btn-secondary">Ver guia Debian &amp; Ubuntu</a>
+            </div>
+          </div>
+
+          <div class="download-os-grid">
+            <article id="download-card-windows" class="download-os-card">
+              <div class="download-os-head">
+                <h4>Windows</h4>
+                <span class="download-os-meta">Windows 10 / 11 · x64</span>
+              </div>
+              <p>Instalador clássico com atalho no Menu Iniciar ou versão portátil sem instalação.</p>
+              <div class="download-os-actions">
+                <button type="button" class="portal-btn portal-btn-primary" data-download-artifact="win-nsis">
+                  Instalador (.exe)
+                </button>
+                <button type="button" class="portal-btn portal-btn-secondary" data-download-artifact="win-portable">
+                  Portátil (.exe)
+                </button>
+              </div>
+            </article>
+
+            <article id="download-card-linux" class="download-os-card">
+              <div class="download-os-head">
+                <h4>Linux (Debian &amp; Ubuntu)</h4>
+                <span class="download-os-meta">Debian 11/12 · Ubuntu 20.04+ · x64</span>
+              </div>
+              <p>Pacote nativo <code>.deb</code> integrado ao menu do sistema ou <code>.AppImage</code> universal.</p>
+              <div class="download-os-actions">
+                <button type="button" class="portal-btn portal-btn-mint" data-download-artifact="linux-deb">
+                  Debian / Ubuntu (.deb)
+                </button>
+                <button type="button" class="portal-btn portal-btn-secondary" data-download-artifact="linux-appimage">
+                  Universal (.AppImage)
+                </button>
+              </div>
+            </article>
+          </div>
+        </div>
+
+        <div id="guia-linux" class="linux-guide">
+          <div class="linux-guide-header">
+            <div>
+              <p class="section-kicker">GUIA RÁPIDO · DEBIAN &amp; UBUNTU</p>
+              <h3>Como baixar e rodar no Debian e no Ubuntu</h3>
+            </div>
+            <div class="linux-guide-tabs" role="tablist" aria-label="Formato de instalação no Linux">
+              <button type="button" class="guide-tab active" role="tab" aria-selected="true" data-linux-tab="deb">
+                Pacote .deb (Recomendado)
+              </button>
+              <button type="button" class="guide-tab" role="tab" aria-selected="false" data-linux-tab="appimage">
+                Executável .AppImage
+              </button>
+            </div>
+          </div>
+
+          <div class="linux-guide-body" data-linux-panel="deb">
+            <ol class="guide-steps">
+              <li>
+                <strong>1. Baixe o pacote <code>.deb</code></strong>
+                <p>Clique em <strong>Debian / Ubuntu (.deb)</strong> acima para baixar o arquivo <code>SouLinker-3.0.0-linux-x64.deb</code> na sua pasta <code>Downloads</code>.</p>
+              </li>
+              <li>
+                <strong>2. Instale pelo terminal com o <code>apt</code></strong>
+                <p>O <code>apt</code> instala o SouLinker e resolve automaticamente todas as bibliotecas necessárias do Debian e do Ubuntu:</p>
+                <div class="code-box">
+                  <pre><code id="cmd-debian-deb">cd ~/Downloads
+sudo apt update
+sudo apt install ./SouLinker-3.0.0-linux-x64.deb</code></pre>
+                  <button type="button" class="copy-cmd-btn" data-copy-cmd="cmd-debian-deb">Copiar</button>
+                </div>
+              </li>
+              <li>
+                <strong>3. Abra o SouLinker</strong>
+                <p>Procure por <strong>SouLinker</strong> no menu de aplicativos do sistema ou execute direto pelo terminal:</p>
+                <div class="code-box">
+                  <pre><code id="cmd-debian-run">soulinker-desktop</code></pre>
+                  <button type="button" class="copy-cmd-btn" data-copy-cmd="cmd-debian-run">Copiar</button>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <div class="linux-guide-body hidden" data-linux-panel="appimage">
+            <ol class="guide-steps">
+              <li>
+                <strong>1. Baixe o arquivo <code>.AppImage</code></strong>
+                <p>Clique em <strong>Universal (.AppImage)</strong> acima para baixar <code>SouLinker-3.0.0-linux-x64.AppImage</code>.</p>
+              </li>
+              <li>
+                <strong>2. Habilite o suporte FUSE (Ubuntu 22.04 / 24.04 e Debian 12)</strong>
+                <p>Caso o AppImage não abra de primeira no Ubuntu ou Debian recente, instale o <code>libfuse2</code>:</p>
+                <div class="code-box">
+                  <pre><code id="cmd-linux-fuse"># Ubuntu 24.04 ou superior:
+sudo apt update && sudo apt install libfuse2t64
+
+# Ubuntu 22.04 ou Debian 12:
+sudo apt update && sudo apt install libfuse2</code></pre>
+                  <button type="button" class="copy-cmd-btn" data-copy-cmd="cmd-linux-fuse">Copiar</button>
+                </div>
+              </li>
+              <li>
+                <strong>3. Dê permissão de execução e rode</strong>
+                <p>Não precisa instalar — basta tornar o arquivo executável e abrir:</p>
+                <div class="code-box">
+                  <pre><code id="cmd-linux-appimage">chmod +x ~/Downloads/SouLinker-3.0.0-linux-x64.AppImage
+~/Downloads/SouLinker-3.0.0-linux-x64.AppImage</code></pre>
+                  <button type="button" class="copy-cmd-btn" data-copy-cmd="cmd-linux-appimage">Copiar</button>
+                </div>
+              </li>
+            </ol>
+          </div>
+
+          <p class="linux-guide-note">
+            Seus saves locais ficam acessíveis em <code>~/Documentos/SouLinker/Saves</code> (ou pelo menu <strong>Save &rarr; Abrir pasta de saves</strong>) e controles USB/Bluetooth funcionam automaticamente.
+          </p>
+        </div>
       </div>
-      <div id="right-panel-content" class="scroll-area"></div>
-    </aside>
+    </section>
+
+    <section id="plataformas" class="portal-section">
+      <div class="portal-container">
+        <div class="section-header">
+          <p class="section-kicker">DOIS PRODUTOS DEDICADOS</p>
+          <h2>Experiência sob medida para Desktop e para Celular Android</h2>
+          <p>
+            O SouLinker é dividido entre o workspace completo para PC e um aplicativo móvel independente pensado
+            para toque e publicação na Google Play Store.
+          </p>
+        </div>
+
+        <div class="split-grid">
+          <article class="product-card">
+            <div>
+              <p class="product-tag">PRODUTO 01 · SITE COMPLETO + PWA</p>
+              <h3>SouLinker Web (PC)</h3>
+              <p>
+                Workspace completo com painéis laterais de encontros, radar ao vivo, estatísticas EV/IV, Cabo
+                Link 2–4P, randomizer binário e mapeamento completo de teclado.
+              </p>
+              <ul class="product-list">
+                <li>Painéis expansíveis de áreas, dupla Co-op, radar e regras</li>
+                <li>Suporte a telas 32-bit e Dual-Screen (vertical e lado a lado)</li>
+                <li>Instalável como PWA com suporte offline para jogo solo</li>
+              </ul>
+            </div>
+            <div class="product-actions">
+              <a href="/play" class="portal-btn portal-btn-primary">Entrar no SouLinker PC</a>
+            </div>
+          </article>
+
+          <article class="product-card product-mobile">
+            <div>
+              <p class="product-tag">PRODUTO 02 · APP MOBILE &amp; PLAY STORE</p>
+              <h3>SouLinker Mobile (Android)</h3>
+              <p>
+                Interface ergonômica feita exclusivamente para smartphones, com tela ampliada, controle virtual
+                tátil com feedback háptico e gavetas inferiores para biblioteca e salas.
+              </p>
+              <ul class="product-list">
+                <li>Funciona 100% offline para solo ou conectado ao seu servidor Co-op</li>
+                <li>Carregamento local de ROMs, patches .bps/.ips e backups .sav</li>
+                <li>Empacotado como app Android nativo (Capacitor) pronto para Play Store</li>
+              </ul>
+            </div>
+            <div class="product-actions">
+              <a href="/mobile" class="portal-btn portal-btn-mint">Testar Interface Mobile</a>
+            </div>
+          </article>
+        </div>
+      </div>
+    </section>
+
+    <section class="portal-section">
+      <div class="portal-container">
+        <div class="compliance-box">
+          <div>
+            <h3>Software independente e livre de conteúdo protegido</h3>
+            <p>
+              O SouLinker é um emulador genérico de código aberto. Nenhum jogo, ROM, BIOS, sprite proprietário
+              ou patch comercial é hospedado ou distribuído por este site ou pelo aplicativo móvel. O usuário é
+              responsável por fornecer suas próprias cópias legais ou softwares homebrew.
+            </p>
+          </div>
+          <div class="compliance-links">
+            <a href="/privacy.html" class="portal-btn portal-btn-secondary">Privacidade</a>
+            <a href="/legal.html" class="portal-btn portal-btn-secondary">Aviso Legal &amp; Licenças</a>
+          </div>
+        </div>
+      </div>
+    </section>
   </main>
 
-  <!-- Modal de Salas com 3 Interfaces Dedicadas: Criar, Entrar e Editar -->
-  <div id="lobby-modal" class="modal-backdrop hidden">
-    <div class="modal-card lobby-modal-card">
-      <div class="modal-header">
-        <div class="modal-brand-row">
-          <img src="/assets/soulinker-icon.png" alt="" class="modal-logo" width="38" height="38" aria-hidden="true" />
-          <div>
-            <span class="modal-eyebrow">Soulinker</span>
-            <h2 id="lobby-modal-title" data-i18n="lobbyCreateTitle">Criar Nova Sala</h2>
-          </div>
-        </div>
-        <button type="button" id="close-lobby-btn" class="icon-btn" aria-label="Fechar janela">X</button>
+  <footer class="portal-footer">
+    <div class="portal-container footer-inner">
+      <span>© SouLinker — Emulador Co-op independente. Sem afiliação com fabricantes de consoles.</span>
+      <div class="footer-links">
+        <a href="/play">Emulador PC</a>
+        <a href="/mobile">App Mobile</a>
+        <a href="/privacy.html">Política de Privacidade</a>
+        <a href="/legal.html">Licenças Open-Source</a>
       </div>
-
-      <div id="lobby-mode-tabs" class="lobby-mode-tabs" role="tablist" aria-label="Gerenciar salas">
-        <button type="button" class="lobby-mode-btn active" data-lobby-mode="create" role="tab" aria-selected="true" data-i18n="lobbyTabCreate">
-          Criar Sala
-        </button>
-        <button type="button" class="lobby-mode-btn" data-lobby-mode="join" role="tab" aria-selected="false" data-i18n="lobbyTabJoin">
-          Entrar
-        </button>
-        <button type="button" class="lobby-mode-btn" data-lobby-mode="my-rooms" role="tab" aria-selected="false">
-          <span data-i18n="lobbyTabMyRooms">Minhas Salas</span> <span id="my-rooms-count-badge" class="lobby-count-badge hidden">0</span>
-        </button>
-        <button type="button" class="lobby-mode-btn" data-lobby-mode="edit" role="tab" aria-selected="false" disabled data-i18n="lobbyTabEdit" title="Entre ou crie uma sala primeiro">
-          Editar Sala
-        </button>
-      </div>
-
-      <div id="lobby-error-banner" class="lobby-error-banner hidden" role="alert"></div>
-
-      <!-- 1. INTERFACE: CRIAR SALA (escolha GBA ou Nintendo DS acontece somente aqui) -->
-      <form id="create-room-form" class="lobby-view" data-lobby-view="create">
-        <div class="form-grid">
-          <div class="console-picker-field full-span">
-            <span class="field-label">Console</span>
-            <input id="input-console" type="hidden" value="gba" />
-            <div id="lobby-console-switch" class="console-segmented" role="radiogroup" aria-label="Selecionar console">
-              <button type="button" class="console-seg-btn active" data-console="gba" role="radio" aria-checked="true">
-                <span class="console-seg-head">
-                  <svg class="console-seg-icon" width="22" height="14" viewBox="0 0 22 14" fill="none" aria-hidden="true">
-                    <rect x="1" y="2" width="20" height="10" rx="4" stroke="currentColor" stroke-width="1.4" />
-                    <rect x="6" y="4" width="10" height="6" rx="1" fill="currentColor" fill-opacity="0.22" stroke="currentColor" stroke-width="1" />
-                    <path d="M3.5 5.5v3M2 7h3" stroke="currentColor" stroke-width="1.2" stroke-linecap="round" />
-                    <circle cx="18.2" cy="6.2" r="0.9" fill="currentColor" />
-                    <circle cx="19.6" cy="7.8" r="0.9" fill="currentColor" />
-                  </svg>
-                  <span class="console-seg-title">Game Boy Advance</span>
-                </span>
-                <span class="console-seg-sub">Gen 3 · FireRed Co-op / Emerald</span>
-              </button>
-              <button type="button" class="console-seg-btn" data-console="nds" role="radio" aria-checked="false">
-                <span class="console-seg-head">
-                  <svg class="console-seg-icon" width="18" height="16" viewBox="0 0 18 16" fill="none" aria-hidden="true">
-                    <rect x="2" y="1" width="14" height="6.2" rx="1.5" stroke="currentColor" stroke-width="1.3" />
-                    <rect x="5" y="2.4" width="8" height="3.4" rx="0.5" fill="currentColor" fill-opacity="0.22" />
-                    <rect x="2" y="8.8" width="14" height="6.2" rx="1.5" stroke="currentColor" stroke-width="1.3" />
-                    <rect x="5" y="10.2" width="8" height="3.4" rx="0.5" fill="currentColor" fill-opacity="0.22" />
-                  </svg>
-                  <span class="console-seg-title">Nintendo DS</span>
-                </span>
-                <span class="console-seg-sub">Gen 5 · Black / White 1 &amp; 2</span>
-              </button>
-            </div>
-          </div>
-
-          <label>
-            Seu Nome
-            <input id="create-player-name" type="text" required value="Treinador" maxlength="20" />
-          </label>
-
-          <label>
-            Modo de Jogo
-            <select id="input-format">
-              <option value="coop2_story" selected>História Co-op (Dupla · 2P)</option>
-              <option value="2v2">2v2 — 2 Duplas (4P)</option>
-              <option value="2v2v2">2v2v2 — 3 Duplas (6P)</option>
-              <option value="3v3">3v3 — 2 Trios (6P)</option>
-              <option value="coop2">Co-op Clássico (2P)</option>
-              <option value="coop3">Co-op Clássico (3P)</option>
-              <option value="coop4">Co-op Clássico (4P)</option>
-            </select>
-          </label>
-
-          <label id="lobby-cartridge-field" class="full-span">
-            Jogo
-            <select id="input-game-version">
-              <option value="emerald" selected>Pokémon Emerald (Hoenn)</option>
-              <option value="firered">Pokémon FireRed / LeafGreen (Kanto)</option>
-            </select>
-          </label>
-
-          <label id="lobby-team-field" class="hidden">
-            Seu Time
-            <select id="input-team">
-              <option value="A">Time A</option>
-              <option value="B">Time B</option>
-              <option value="C">Time C (apenas 2v2v2)</option>
-            </select>
-          </label>
-
-          <label class="full-span">
-            Senha da Sala (Opcional)
-            <input id="create-room-password" type="password" placeholder="Deixe em branco para sala aberta" maxlength="32" autocomplete="new-password" />
-          </label>
-        </div>
-
-        <details class="rules-collapse">
-          <summary class="rules-summary">
-            <span>Regras da Sala (Opcional)</span>
-            <span class="summary-chevron" aria-hidden="true">▾</span>
-          </summary>
-          <div class="rules-grid">
-            <label class="chk-row">
-              <input id="rule-cfg-forceSetMode" type="checkbox" checked />
-              <span><strong>Modo SET</strong> obrigatório</span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-noItemsInBattle" type="checkbox" checked />
-              <span><strong>Sem itens da mochila</strong> (held items OK)</span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-permadeathSyncRelease" type="checkbox" checked />
-              <span><strong>Morte = Release</strong> vinculado</span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-autoRelease" type="checkbox" />
-              <span><strong>Release automático</strong> (você e dupla)</span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-resetSaveOnDefeat" type="checkbox" />
-              <span><strong>Derrota = Reset do save</strong> (ao perder batalha)</span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-syncNicknames" type="checkbox" checked />
-              <span><strong>Apelidos</strong> sincronizados</span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-firstEncounterOnly" type="checkbox" checked />
-              <span><strong>1º encontro</strong> por rota</span>
-            </label>
-            <label class="chk-row">
-              <input id="rule-cfg-dupesClause" type="checkbox" checked />
-              <span><strong>Dupes Clause</strong> ativo</span>
-            </label>
-          </div>
-        </details>
-
-        <details id="randomizer-collapse" class="rules-collapse">
-          <summary class="rules-summary">
-            <span>Randomizer (GBA &amp; Nintendo DS)</span>
-            <span class="summary-chevron" aria-hidden="true">▾</span>
-          </summary>
-          <div class="rules-grid randomizer-grid">
-            <label class="chk-row">
-              <input id="rand-cfg-enabled" type="checkbox" />
-              <span><strong>Ativar Randomizer</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="rand-cfg-wildEncounters" type="checkbox" checked />
-              <span><strong>Encontros</strong> selvagens</span>
-            </label>
-            <label class="chk-row">
-              <input id="rand-cfg-trainers" type="checkbox" checked />
-              <span><strong>Treinadores</strong> (NPCs)</span>
-            </label>
-            <label class="chk-row">
-              <input id="rand-cfg-starters" type="checkbox" checked />
-              <span><strong>Iniciais</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="rand-cfg-powerScaled" type="checkbox" checked />
-              <span><strong>Equilibrar força</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="rand-cfg-banLegendaries" type="checkbox" checked />
-              <span><strong>Sem lendários</strong></span>
-            </label>
-            <label class="rand-seed-field full-span">
-              <span>Seed (opcional)</span>
-              <input id="rand-cfg-seed" type="text" placeholder="Gerada automaticamente se deixar vazio" maxlength="24" autocomplete="off" />
-            </label>
-          </div>
-        </details>
-
-        <p class="lobby-inline-note" data-i18n="createHintCode">Um código será gerado ao criar a sala.</p>
-
-        <div class="modal-footer">
-          <button type="submit" class="btn-primary full-width" data-i18n="createSubmitBtn">Criar Sala e Iniciar</button>
-        </div>
-      </form>
-
-      <!-- 2. INTERFACE: ENTRAR EM SALA (somente nome, código e senha) -->
-      <form id="join-room-form" class="lobby-view hidden" data-lobby-view="join">
-        <div class="form-grid join-form-grid">
-          <label class="full-span">
-            <span data-i18n="fieldYourName">Seu Nome</span>
-            <input id="input-player-name" type="text" required value="Treinador" maxlength="20" />
-          </label>
-          <label class="full-span">
-            <span data-i18n="fieldRoomCode">Código da Sala</span>
-            <input id="input-room-id" class="code-entry-input" type="text" value="" placeholder="Ex.: EMR-5VV2-LHFC" maxlength="32" autocomplete="off" required />
-            <span id="room-code-hint" class="field-hint">O jogo e as regras vêm da sala.</span>
-          </label>
-          <label class="full-span">
-            <span data-i18n="fieldRoomPasswordIfAny">Senha da Sala (se tiver)</span>
-            <input id="input-room-password" type="password" data-i18n-placeholder="fieldRoomPasswordPlaceholder" placeholder="Deixe em branco para sala aberta" maxlength="32" autocomplete="current-password" />
-          </label>
-        </div>
-
-        <div class="modal-footer">
-          <button type="submit" class="btn-primary full-width" data-i18n="joinSubmitBtn">Entrar na Sala</button>
-        </div>
-      </form>
-
-      <!-- 3. INTERFACE: MINHAS SALAS (salas criadas por você, com Entrar e Apagar) -->
-      <div id="my-rooms-view" class="lobby-view hidden" data-lobby-view="my-rooms">
-        <div id="my-rooms-list" class="my-rooms-list"></div>
-        <div id="my-rooms-empty" class="my-rooms-empty">
-          <strong>Nenhuma sala criada ainda.</strong>
-          <span>Quando você criar uma sala, ela vai aparecer aqui para você entrar rápido ou apagar quando quiser.</span>
-        </div>
-      </div>
-
-      <!-- 4. INTERFACE: EDITAR SALA (console/código/cartucho fixos; senha, regras e randomizer editáveis pelo host) -->
-      <form id="edit-room-form" class="lobby-view hidden" data-lobby-view="edit">
-        <div class="room-identity-grid">
-          <div class="identity-item identity-code-item">
-            <span class="identity-label">Código da Sala</span>
-            <div class="identity-code-row">
-              <strong id="edit-room-code" class="mono">—</strong>
-              <button type="button" id="copy-code-btn" class="btn-xs" title="Copiar código da sala">Copiar</button>
-            </div>
-          </div>
-          <div class="identity-item">
-            <span class="identity-label">Console</span>
-            <strong id="edit-room-console">—</strong>
-          </div>
-          <div class="identity-item">
-            <span class="identity-label">Jogo</span>
-            <strong id="edit-room-cartridge">—</strong>
-          </div>
-          <div class="identity-item">
-            <span class="identity-label">Modo</span>
-            <strong id="edit-room-format">—</strong>
-          </div>
-          <div class="identity-item identity-randomizer-item">
-            <span class="identity-label">Randomizer</span>
-            <strong id="edit-room-randomizer">—</strong>
-          </div>
-        </div>
-
-        <p id="edit-readonly-note" class="edit-readonly-note hidden">
-          Apenas o host pode alterar as configurações desta sala.
-        </p>
-
-        <div class="edit-section-box">
-          <div class="edit-section-head">
-            <strong>Senha de Acesso</strong>
-            <span id="edit-password-status" class="edit-status-caption">Sala aberta</span>
-          </div>
-          <div class="edit-password-row">
-            <input id="edit-room-password" type="password" placeholder="Nova senha (deixe vazio para manter)" maxlength="32" autocomplete="new-password" />
-            <label class="chk-row edit-remove-pw">
-              <input id="edit-remove-password" type="checkbox" />
-              <span>Remover senha</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="edit-section-box">
-          <div class="edit-section-head">
-            <strong>Regras da Sala</strong>
-          </div>
-          <div class="rules-grid">
-            <label class="chk-row">
-              <input id="edit-rule-cfg-forceSetMode" type="checkbox" checked />
-              <span><strong>Modo SET</strong> obrigatório</span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rule-cfg-noItemsInBattle" type="checkbox" checked />
-              <span><strong>Sem itens da mochila</strong> (held items OK)</span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rule-cfg-permadeathSyncRelease" type="checkbox" checked />
-              <span><strong>Morte = Release</strong> vinculado</span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rule-cfg-autoRelease" type="checkbox" />
-              <span><strong>Release automático</strong> (você e dupla)</span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rule-cfg-resetSaveOnDefeat" type="checkbox" />
-              <span><strong>Derrota = Reset do save</strong> (ao perder batalha)</span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rule-cfg-syncNicknames" type="checkbox" checked />
-              <span><strong>Apelidos</strong> sincronizados</span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rule-cfg-firstEncounterOnly" type="checkbox" checked />
-              <span><strong>1º encontro</strong> por rota</span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rule-cfg-dupesClause" type="checkbox" checked />
-              <span><strong>Dupes Clause</strong> ativo</span>
-            </label>
-          </div>
-        </div>
-
-        <div class="edit-section-box">
-          <div class="edit-section-head">
-            <strong>Randomizer (GBA &amp; Nintendo DS)</strong>
-            <span id="edit-randomizer-hint" class="edit-status-caption">Reaplica automaticamente mantendo o save</span>
-          </div>
-          <div class="rules-grid randomizer-grid">
-            <label class="chk-row">
-              <input id="edit-rand-cfg-enabled" type="checkbox" />
-              <span><strong>Ativar Randomizer</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rand-cfg-wildEncounters" type="checkbox" checked />
-              <span><strong>Encontros</strong> selvagens</span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rand-cfg-trainers" type="checkbox" checked />
-              <span><strong>Treinadores</strong> (NPCs)</span>
-            </label>
-            <label class="chk-row" id="edit-rand-starters-row">
-              <input id="edit-rand-cfg-starters" type="checkbox" checked />
-              <span><strong>Iniciais</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rand-cfg-powerScaled" type="checkbox" checked />
-              <span><strong>Equilibrar força</strong></span>
-            </label>
-            <label class="chk-row">
-              <input id="edit-rand-cfg-banLegendaries" type="checkbox" checked />
-              <span><strong>Sem lendários</strong></span>
-            </label>
-            <label class="rand-seed-field full-span">
-              <span>Seed (opcional)</span>
-              <input id="edit-rand-cfg-seed" type="text" placeholder="Gerada automaticamente se deixar vazio" maxlength="24" autocomplete="off" />
-            </label>
-          </div>
-        </div>
-
-        <div class="modal-footer">
-          <button type="submit" id="edit-save-btn" class="btn-primary full-width">Salvar Alterações</button>
-        </div>
-      </form>
     </div>
-  </div>
+  </footer>
 
-  <!-- Modal de Configuração de Controles -->
-  <div id="controls-modal" class="modal-backdrop hidden">
-    <div class="modal-card controls-modal-card">
-      <div class="modal-header">
+  <div id="desktop-build-modal" class="portal-modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="desktop-build-modal-title">
+    <div class="portal-modal-card">
+      <div class="portal-modal-head">
         <div>
-          <span class="modal-eyebrow">Mapeamento de Teclado</span>
-          <h2 id="controls-modal-title">Configurar Controles GBA</h2>
+          <p class="section-kicker">BUILD AUTOMATIZADO · ELECTRON</p>
+          <h3 id="desktop-build-modal-title">Gerar instalador Desktop</h3>
         </div>
-        <button type="button" id="close-controls-btn" class="icon-btn" aria-label="Fechar controles">X</button>
+        <button type="button" class="portal-modal-close" data-close-build-modal aria-label="Fechar janela">✕</button>
       </div>
-
-      <p class="muted">
-        Clique em um botão e pressione a tecla desejada. As alterações são salvas automaticamente.
+      <p class="portal-modal-text">
+        O arquivo <code id="desktop-build-modal-file">SouLinker-3.0.0-linux-x64.deb</code> ainda não está vinculado a uma URL externa de release.
+        Você pode gerá-lo localmente ou publicar automaticamente pelo GitHub Actions (tag <code>v3.0.0</code>):
       </p>
-
-      <div id="ff-mode-row" class="ff-mode-row">
-        <label for="ff-behavior-select"><strong>Comportamento do Fast Forward</strong></label>
-        <select id="ff-behavior-select">
-          <option value="toggle">Alternar (Pressionar para ligar / desligar)</option>
-          <option value="hold">Segurar (Acelera enquanto mantiver pressionado)</option>
-        </select>
+      <div class="code-box">
+        <pre><code id="desktop-build-modal-cmd">npm run build:desktop:linux</code></pre>
+        <button type="button" class="copy-cmd-btn" data-copy-cmd="desktop-build-modal-cmd">Copiar</button>
       </div>
-
-      <div id="keymap-grid" class="keymap-grid"></div>
-
-      <div class="controls-modal-footer">
-        <button type="button" id="reset-controls-btn" class="btn-secondary">Restaurar Padrão</button>
-        <button type="button" id="done-controls-btn" class="btn-primary">Concluir</button>
+      <div class="portal-modal-actions">
+        <a href="/play" class="portal-btn portal-btn-primary">Abrir Emulador Web Agora</a>
+        <button type="button" class="portal-btn portal-btn-secondary" data-close-build-modal>Fechar</button>
       </div>
     </div>
   </div>
 
-  <!-- Modal de Confirmação (ex.: Apagar Save da ROM) -->
-  <div id="confirm-modal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="confirm-modal-title">
-    <div class="modal-card confirm-modal-card">
-      <div class="modal-header">
-        <div>
-          <span class="modal-eyebrow">Confirmação</span>
-          <h2 id="confirm-modal-title">Apagar save da ROM?</h2>
-        </div>
-        <button type="button" id="close-confirm-btn" class="icon-btn" aria-label="Fechar confirmação">X</button>
-      </div>
-      <p id="confirm-modal-message" class="confirm-modal-message">
-        Isso vai apagar permanentemente o progresso salvo desta ROM no navegador e reiniciar o jogo do zero.
-      </p>
-      <div class="confirm-modal-actions">
-        <button type="button" id="confirm-cancel-btn" class="btn-secondary">Cancelar</button>
-        <button type="button" id="confirm-accept-btn" class="btn-danger">Apagar Save</button>
-      </div>
-    </div>
-  </div>
-
-  <div id="toast-stack" class="toast-stack" aria-live="polite"></div>
-
-  <script type="module" src="/js/app.js"></script>
+  <script type="module" src="/js/utils/pwa-client.js"></script>
+  <script type="module" src="/js/utils/portal-downloads.js"></script>
 </body>
 </html>

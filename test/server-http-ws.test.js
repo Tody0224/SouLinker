@@ -107,7 +107,7 @@ test('HTTP server serves COOP/COEP/CORP headers, health endpoint, WASM gzip, and
   assert.equal(indexRes.headers['cross-origin-opener-policy'], 'same-origin');
   assert.equal(indexRes.headers['cross-origin-embedder-policy'], 'require-corp');
   assert.equal(indexRes.headers['cross-origin-resource-policy'], 'cross-origin');
-  assert.ok(indexRes.body.toString('utf8').includes('Soulinker'));
+  assert.match(indexRes.body.toString('utf8'), /SouLinker/i);
 
   const healthRes = await httpRequest('/api/health');
   assert.equal(healthRes.statusCode, 200);
@@ -455,7 +455,7 @@ test('WebSocket 3-mode rooms: Create fixes console and code, Join requires exist
     });
     const createdState = await host.nextMessage((m) => m.type === 'ROOM_STATE');
     const code = createdState.room.roomCode;
-    assert.match(code, /^B2W-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
+    assert.match(code, /^SL2-[A-Z2-9]{4}-[A-Z2-9]{4}$/);
     assert.equal(createdState.room.console, 'nds');
     assert.equal(createdState.room.hasPassword, true);
     assert.equal(createdState.room.randomizer.enabled, true);
@@ -1282,11 +1282,11 @@ test('WebSocket F5 reconnect race: stale socket close does not mark reconnected 
   }
 });
 
-test('HTTP + WebSocket SLNET async co-op: serves mgba-net.wasm and firered-coop-slnet.bps, and relays SLNET_POSE + SLNET_PKT', async () => {
+test('HTTP + WebSocket SLNET async co-op: serves mgba-net.wasm, does not serve copyrighted .bps patches, and relays SLNET_POSE + SLNET_PKT', async () => {
   const wasmRes = await fetch(`${baseUrl}/vendor/mgba/mgba-net.wasm`);
   assert.equal(wasmRes.status, 200);
   const patchRes = await fetch(`${baseUrl}/patches/firered-coop-slnet.bps`);
-  assert.equal(patchRes.status, 200);
+  assert.equal(patchRes.status, 404);
 
   const roomName = `ws-slnet-${Date.now()}`;
   const p1 = await connectWs();

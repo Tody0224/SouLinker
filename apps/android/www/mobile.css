@@ -1,0 +1,774 @@
+@font-face {
+  font-family: 'Chakra Petch';
+  src: url('./fonts/chakra-petch-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Chakra Petch';
+  src: url('./fonts/chakra-petch-700.woff2') format('woff2');
+  font-weight: 700;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('./fonts/plus-jakarta-sans-400.woff2') format('woff2');
+  font-weight: 400;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'Plus Jakarta Sans';
+  src: url('./fonts/plus-jakarta-sans-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+@font-face {
+  font-family: 'JetBrains Mono';
+  src: url('./fonts/jetbrains-mono-600.woff2') format('woff2');
+  font-weight: 600;
+  font-style: normal;
+  font-display: swap;
+}
+
+*, *::before, *::after {
+  box-sizing: border-box;
+  margin: 0;
+  padding: 0;
+  -webkit-tap-highlight-color: transparent;
+}
+
+:root {
+  --bg: #080a0e;
+  --surface: #111521;
+  --surface-elevated: #181d2e;
+  --surface-inset: #0c0f18;
+  --violet: #9750fc;
+  --mint: #22e3b4;
+  --danger: #f25470;
+  --text: #f2f4fc;
+  --text-secondary: #b4bad4;
+  --text-muted: #7f86a3;
+  --border: rgba(186, 194, 224, 0.14);
+  --border-strong: rgba(186, 194, 224, 0.28);
+  --font-display: 'Chakra Petch', system-ui, sans-serif;
+  --font-body: 'Plus Jakarta Sans', system-ui, sans-serif;
+  --font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --topbar-h: 46px;
+  --dock-h: 54px;
+}
+
+html, body {
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 14px;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.hidden {
+  display: none !important;
+}
+
+.m-mono {
+  font-family: var(--font-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ==================== LAYOUT PRINCIPAL ==================== */
+body.mobile-app {
+  display: flex;
+  flex-direction: column;
+  height: 100dvh;
+  padding-top: env(safe-area-inset-top, 0px);
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* ==================== TOPBAR COMPACTA (46px) ==================== */
+.m-topbar {
+  height: var(--topbar-h);
+  flex-shrink: 0;
+  background: #0e111b;
+  border-bottom: 1px solid var(--border);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 0 12px;
+  gap: 8px;
+}
+
+.m-brand {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.m-brand img {
+  flex-shrink: 0;
+  object-fit: contain;
+}
+
+.m-brand-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  line-height: 1.15;
+}
+
+.m-brand-text strong {
+  font-family: var(--font-display);
+  font-size: 0.92rem;
+  letter-spacing: 0.02em;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m-brand-text span {
+  font-size: 0.72rem;
+  color: var(--text-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.m-top-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+}
+
+.m-top-btn,
+.m-conn-btn {
+  min-height: 36px;
+  min-width: 44px;
+  padding: 0 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  cursor: pointer;
+}
+
+.m-top-btn.active {
+  border-color: var(--mint);
+  color: var(--mint);
+  background: rgba(34, 227, 180, 0.14);
+}
+
+.m-conn-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--text-muted);
+}
+
+.m-conn-dot.online {
+  background: var(--mint);
+}
+
+.m-offline-bar {
+  background: #1b1720;
+  border-bottom: 1px solid rgba(245, 176, 65, 0.35);
+  color: #f5b041;
+  font-size: 0.75rem;
+  font-weight: 600;
+  text-align: center;
+  padding: 5px 10px;
+  flex-shrink: 0;
+}
+
+/* ==================== PALCO DO EMULADOR + CONTROLES ==================== */
+.m-stage {
+  flex: 1;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 8px 10px 6px;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.m-screen-frame {
+  position: relative;
+  width: 100%;
+  flex: 1;
+  min-height: 190px;
+  background: #040509;
+  border: 1px solid var(--border-strong);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.m-viewport {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.m-viewport-gba canvas {
+  width: 100%;
+  height: 100%;
+  max-width: 100%;
+  max-height: 100%;
+  object-fit: contain;
+  image-rendering: pixelated;
+}
+
+.m-viewport-nds {
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px;
+}
+
+.m-viewport-nds canvas {
+  width: 100%;
+  height: calc(50% - 2px);
+  object-fit: contain;
+  image-rendering: pixelated;
+  background: #000;
+}
+
+/* Empty State */
+.m-empty-overlay {
+  position: absolute;
+  inset: 0;
+  background: rgba(8, 10, 14, 0.94);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 16px;
+  z-index: 5;
+}
+
+.m-empty-card {
+  width: 100%;
+  max-width: 320px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  text-align: center;
+  gap: 10px;
+}
+
+.m-empty-logo {
+  width: 148px;
+  height: auto;
+  display: block;
+}
+
+.m-empty-card h1 {
+  font-family: var(--font-display);
+  font-size: 1.18rem;
+  color: var(--text);
+}
+
+.m-empty-card p {
+  font-size: 0.82rem;
+  color: var(--text-secondary);
+  line-height: 1.45;
+}
+
+.m-empty-actions {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 4px;
+}
+
+/* ==================== CONTROLE VIRTUAL TÁTIL ==================== */
+.m-gamepad {
+  flex-shrink: 0;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 10px 14px 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  touch-action: none;
+}
+
+.m-shoulders {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.m-console-tag {
+  font-family: var(--font-mono);
+  font-size: 0.7rem;
+  letter-spacing: 0.12em;
+  color: var(--text-muted);
+}
+
+.m-pad-btn {
+  border: 1px solid var(--border-strong);
+  background: var(--surface-elevated);
+  color: var(--text);
+  font-family: var(--font-display);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: none;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  transition: transform 0.06s ease, background 0.08s ease;
+}
+
+.m-pad-btn.pressed,
+.m-pad-btn:active {
+  background: var(--violet);
+  border-color: var(--mint);
+  transform: scale(0.95);
+}
+
+.m-shoulder {
+  width: 78px;
+  height: 44px;
+  border-radius: 10px;
+  font-size: 0.92rem;
+}
+
+.m-pad-main {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+/* D-Pad 132x132 */
+.m-dpad {
+  position: relative;
+  width: 132px;
+  height: 132px;
+  flex-shrink: 0;
+  touch-action: none;
+}
+
+.m-dpad-arm {
+  position: absolute;
+  background: var(--surface-elevated);
+  border: 1px solid var(--border-strong);
+}
+
+.m-dpad-arm.pressed {
+  background: var(--violet);
+  border-color: var(--mint);
+}
+
+.m-dpad-up {
+  left: 44px;
+  top: 0;
+  width: 44px;
+  height: 48px;
+  border-radius: 10px 10px 0 0;
+}
+
+.m-dpad-down {
+  left: 44px;
+  bottom: 0;
+  width: 44px;
+  height: 48px;
+  border-radius: 0 0 10px 10px;
+}
+
+.m-dpad-left {
+  left: 0;
+  top: 44px;
+  width: 48px;
+  height: 44px;
+  border-radius: 10px 0 0 10px;
+}
+
+.m-dpad-right {
+  right: 0;
+  top: 44px;
+  width: 48px;
+  height: 44px;
+  border-radius: 0 10px 10px 0;
+}
+
+.m-dpad-center {
+  position: absolute;
+  left: 44px;
+  top: 44px;
+  width: 44px;
+  height: 44px;
+  background: #141928;
+  border-radius: 6px;
+}
+
+/* Botões A / B / X / Y */
+.m-face-cluster {
+  position: relative;
+  width: 136px;
+  height: 132px;
+  flex-shrink: 0;
+}
+
+.m-face {
+  position: absolute;
+  width: 52px;
+  height: 52px;
+  border-radius: 50%;
+  font-size: 1rem;
+}
+
+.m-face-a {
+  right: 0;
+  top: 38px;
+  background: rgba(151, 80, 252, 0.24);
+  border-color: rgba(151, 80, 252, 0.65);
+}
+
+.m-face-b {
+  left: 8px;
+  bottom: 12px;
+  background: rgba(34, 227, 180, 0.16);
+  border-color: rgba(34, 227, 180, 0.55);
+}
+
+.m-face-x {
+  left: 42px;
+  top: 0;
+}
+
+.m-face-y {
+  left: 0;
+  top: 38px;
+}
+
+.m-gamepad[data-console="gba"] .m-face-x,
+.m-gamepad[data-console="gba"] .m-face-y {
+  display: none;
+}
+
+.m-meta-row {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 16px;
+}
+
+.m-meta-btn {
+  min-width: 96px;
+  height: 44px;
+  border-radius: 22px;
+  font-size: 0.74rem;
+  letter-spacing: 0.08em;
+}
+
+/* ==================== DOCK INFERIOR (54px) ==================== */
+.m-dock {
+  height: var(--dock-h);
+  flex-shrink: 0;
+  background: #0e111b;
+  border-top: 1px solid var(--border);
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+}
+
+.m-dock-btn {
+  border: none;
+  background: transparent;
+  color: var(--text-muted);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  font-family: var(--font-body);
+  font-size: 0.7rem;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 48px;
+}
+
+.m-dock-btn.active {
+  color: var(--mint);
+}
+
+/* ==================== GAVETAS INFERIORES (BOTTOM SHEETS) ==================== */
+.m-sheet-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(5, 7, 12, 0.68);
+  z-index: 40;
+}
+
+.m-sheet {
+  position: fixed;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  max-height: 82dvh;
+  background: var(--surface);
+  border-top: 1px solid var(--border-strong);
+  border-radius: 24px 24px 0 0;
+  z-index: 50;
+  display: flex;
+  flex-direction: column;
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+  box-shadow: 0 -20px 50px rgba(0, 0, 0, 0.65);
+}
+
+.m-sheet-handle {
+  width: 40px;
+  height: 4px;
+  border-radius: 99px;
+  background: rgba(186, 194, 224, 0.3);
+  margin: 10px auto 4px;
+  flex-shrink: 0;
+}
+
+.m-sheet-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 18px 12px;
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+
+.m-sheet-header h2 {
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+}
+
+.m-sheet-close {
+  width: 44px;
+  height: 44px;
+  border-radius: 10px;
+  border: 1px solid var(--border);
+  background: var(--surface-inset);
+  color: var(--text);
+  font-size: 1rem;
+  cursor: pointer;
+}
+
+.m-sheet-body {
+  padding: 16px 18px 24px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}
+
+.m-group {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.m-group-label {
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-muted);
+}
+
+.m-btn {
+  min-height: 48px;
+  padding: 0 16px;
+  border-radius: 12px;
+  border: 1px solid transparent;
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+  font-weight: 600;
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+}
+
+.m-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.m-btn-primary {
+  background: var(--violet);
+  color: #ffffff;
+}
+
+.m-btn-secondary {
+  background: var(--surface-elevated);
+  border-color: var(--border-strong);
+  color: var(--text);
+}
+
+.m-btn-mint {
+  background: rgba(34, 227, 180, 0.16);
+  border-color: rgba(34, 227, 180, 0.45);
+  color: var(--mint);
+}
+
+.m-btn-danger {
+  background: rgba(242, 84, 112, 0.14);
+  border-color: rgba(242, 84, 112, 0.42);
+  color: var(--danger);
+}
+
+.m-btn-grid {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-btn-row {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+.m-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: var(--text-secondary);
+}
+
+.m-input {
+  width: 100%;
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-strong);
+  background: var(--surface-inset);
+  color: var(--text);
+  font-family: var(--font-body);
+  font-size: 0.9rem;
+}
+
+.m-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 44px;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  font-weight: 600;
+}
+
+.m-switch-row input[type="checkbox"] {
+  width: 22px;
+  height: 22px;
+  accent-color: var(--mint);
+}
+
+.m-helper-text {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+  line-height: 1.4;
+}
+
+.m-join-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.m-players-list {
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.m-players-list li {
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  font-size: 0.86rem;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+}
+
+.m-player-empty {
+  color: var(--text-muted);
+}
+
+.m-link-card {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--surface-inset);
+  border: 1px solid var(--border);
+  text-decoration: none;
+  color: var(--text);
+}
+
+.m-link-card span {
+  font-size: 0.78rem;
+  color: var(--text-muted);
+}
+
+.m-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 68px;
+  transform: translateX(-50%);
+  max-width: calc(100vw - 24px);
+  background: #1a2034;
+  border: 1px solid var(--mint);
+  color: var(--text);
+  padding: 10px 14px;
+  border-radius: 10px;
+  font-size: 0.82rem;
+  font-weight: 600;
+  z-index: 80;
+  text-align: center;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+
+/* ==================== PAISAGEM NO CELULAR ==================== */
+@media (orientation: landscape) and (max-height: 520px) {
+  .m-stage {
+    flex-direction: row;
+    align-items: stretch;
+  }
+
+  .m-screen-frame {
+    flex: 1.3;
+  }
+
+  .m-gamepad {
+    width: 280px;
+    justify-content: center;
+  }
+}

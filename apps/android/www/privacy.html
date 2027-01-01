@@ -1,0 +1,123 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Política de Privacidade — SouLinker</title>
+  <meta name="description" content="Política de privacidade do SouLinker para a versão Web e aplicativo Android." />
+  <meta name="theme-color" content="#080A0E" />
+  <link rel="icon" type="image/png" href="./assets/soulinker-icon.png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="./css/portal.css" />
+</head>
+<body class="portal-body">
+  <header class="portal-header">
+    <div class="portal-container header-inner">
+      <a href="/" class="portal-brand" aria-label="SouLinker início">
+        <img src="./assets/soulinker-icon.png" alt="SouLinker" width="32" height="32" />
+        <span>SouLinker</span>
+      </a>
+      <nav class="portal-nav" aria-label="Navegação principal">
+        <a href="/">Início</a>
+        <a href="/play">Emulador PC</a>
+        <a href="/mobile">App Mobile</a>
+        <a href="./legal.html">Licenças</a>
+      </nav>
+      <a href="/play" class="portal-btn portal-btn-primary">Abrir Emulador</a>
+    </div>
+  </header>
+
+  <main class="portal-container legal-main">
+    <article class="legal-doc">
+      <p class="legal-eyebrow">Transparência &amp; Conformidade Google Play</p>
+      <h1>Política de Privacidade</h1>
+      <p class="legal-updated">Última atualização: Janeiro de 2026</p>
+
+      <section>
+        <h2>1. Visão Geral</h2>
+        <p>
+          O <strong>SouLinker</strong> (site completo para computador e aplicativo Android) foi projetado com arquitetura
+          <em>local-first</em>. Não exigimos criação de conta, não coletamos dados pessoais identificáveis e não vendemos nem
+          compartilhamos dados com anunciantes ou corretores de dados.
+        </p>
+      </section>
+
+      <section>
+        <h2>2. Arquivos de ROM, Patches e Saves</h2>
+        <p>
+          Todos os arquivos selecionados por você — incluindo imagens de ROM (<code>.gba</code>, <code>.nds</code>),
+          patches locais (<code>.bps</code>, <code>.ips</code>) e arquivos de progresso
+          (<code>.sav</code>, <code>.dsv</code>) — são processados exclusivamente na memória e no armazenamento local
+          (<code>IndexedDB</code> / <code>localStorage</code>) do seu dispositivo.
+        </p>
+        <p>
+          <strong>O SouLinker nunca envia, hospeda ou transfere suas ROMs ou saves para servidores externos.</strong>
+        </p>
+      </section>
+
+      <section>
+        <h2>3. Dados Efêmeros do Modo Cooperativo Online</h2>
+        <p>
+          Quando você opta por criar ou entrar em uma sala cooperativa online, apenas as informações estritamente necessárias para a
+          sessão em tempo real transitam pelo servidor WebSocket configurado por você:
+        </p>
+        <ul>
+          <li>Apelido escolhido livremente na sala (sem vínculo com nome real ou e-mail);</li>
+          <li>Código da sala, modo de jogo e regras configuradas pelo anfitrião;</li>
+          <li>Telemetria de sessão em tempo real (coordenadas de mapa, estado de equipe e pacotes de Cabo Link) mantida apenas em memória enquanto a sala estiver ativa.</li>
+        </ul>
+        <p>
+          No modo solo offline do aplicativo, nenhuma conexão de rede é necessária após o carregamento inicial.
+        </p>
+      </section>
+
+      <section>
+        <h2>4. Permissões do Aplicativo Android</h2>
+        <p>
+          O aplicativo Android solicita apenas acesso à rede (<code>INTERNET</code> e <code>ACCESS_NETWORK_STATE</code>) para o modo
+          cooperativo opcional e utiliza o seletor nativo de arquivos do sistema Android para abrir arquivos escolhidos manualmente pelo
+          usuário. Não solicitamos localização GPS, câmera, microfone, contatos ou leitura irrestrita de armazenamento.
+        </p>
+      </section>
+
+      <section>
+        <h2>5. Controle e Exclusão dos Seus Dados</h2>
+        <p>
+          Você pode apagar seus saves locais e preferências a qualquer momento usando a opção
+          <strong>Apagar save</strong> dentro do emulador ou limpando os dados do site/aplicativo nas configurações do navegador ou do
+          Android.
+        </p>
+      </section>
+
+      <section>
+        <h2>6. Privacidade de Crianças</h2>
+        <p>
+          O SouLinker não coleta informações pessoais de menores de idade nem exibe anúncios direcionados ou rastreadores de terceiros.
+        </p>
+      </section>
+
+      <section>
+        <h2>7. Contato</h2>
+        <p>
+          Para dúvidas sobre privacidade ou solicitações relacionadas à publicação na Google Play, entre em contato pelo e-mail de
+          suporte publicado na ficha oficial do aplicativo na loja.
+        </p>
+      </section>
+    </article>
+  </main>
+
+  <footer class="portal-footer">
+    <div class="portal-container footer-inner">
+      <span>SouLinker — Emulador Co-op de Portáteis</span>
+      <div class="footer-links">
+        <a href="/">Início</a>
+        <a href="/play">Emulador PC</a>
+        <a href="/mobile">App Mobile</a>
+        <a href="./legal.html">Licenças &amp; Aviso Legal</a>
+      </div>
+    </div>
+  </footer>
+  <script type="module" src="./js/utils/pwa-client.js"></script>
+</body>
+</html>

@@ -1,13 +1,17 @@
 {
-  "name": "pokemon-emerald-soullink-web",
-  "version": "2.2.0",
-  "description": "Soulinker — Plataforma multiplayer Dual-Console (GBA + Nintendo DS) com emuladores WebAssembly, monitoramento Soul Link e interface mobile retrátil.",
+  "name": "soulinker-coop-emulator",
+  "version": "3.0.0",
+  "description": "SouLinker — Emulador cooperativo de portáteis 32-bit e tela dupla em WebAssembly (Site PC + App Android).",
   "main": "server.js",
   "scripts": {
     "postinstall": "node scripts/setup-mgba.js",
     "build": "node scripts/setup-mgba.js",
-    "lint": "node -c server.js && node -c db.js && node -c auth.js && node -c scripts/setup-mgba.js && node -c public/js/app.js && node -c public/js/utils/i18n.js && node -c public/js/utils/rom-cache.js && node -c public/js/utils/session-audit.js && node -c public/js/data/species-quetzal.js && node -c public/js/data/firered-map-items.js && node -c public/js/emulator/mgba-bridge.js && node -c public/js/emulator/soulinker-net-bridge.js && node -c public/js/emulator/bps-patcher.js && node -c public/js/emulator/link-cable-sync.js && node -c public/js/emulator/link4-audio-worklet.js && node -c public/js/emulator/link4-protocol.js && node -c public/js/emulator/link4-host.js && node -c public/js/emulator/link4-guest.js && node -c public/js/emulator/nds-bridge.js && node -c public/js/emulator/touch-gamepad.js && node -c public/js/emulator/display-shader.js && node -c public/js/emulator/rom-randomizer.js && node -c public/js/emulator/double-battle-patcher.js && node -c public/js/emulator/gen3-coop-battle.js && node -c public/js/emulator/gen3-memory.js && node -c public/js/emulator/gen3-rom-parser.js && node -c public/js/emulator/gen5-memory.js && node -c public/js/emulator/coop-overlay.js && node -c public/js/net/socket-client.js",
-    "test": "node --test scripts/gen3-memory.test.mjs test/*.test.js test/*.test.mjs",
+    "build:mobile": "node apps/android/scripts/bundle-mobile-web.mjs",
+    "build:desktop": "node apps/desktop/scripts/bundle-desktop-web.mjs",
+    "build:desktop:win": "npm run build:desktop && npm --prefix apps/desktop run build:win",
+    "build:desktop:linux": "npm run build:desktop && npm --prefix apps/desktop run build:linux",
+    "lint": "node -c server.js && node -c db.js && node -c auth.js && node -c scripts/setup-mgba.js && node -c apps/android/scripts/bundle-mobile-web.mjs && node -c apps/desktop/scripts/bundle-desktop-web.mjs && node -c apps/desktop/lib/desktop-core.mjs && node -c apps/desktop/main.js && node -c apps/desktop/preload.js && node -c public/js/app.js && node -c public/js/utils/i18n.js && node -c public/js/utils/pwa-client.js && node -c public/js/utils/portal-downloads.js && node -c public/js/utils/rom-cache.js && node -c public/js/utils/session-audit.js && node -c public/js/data/routes-gen3.js && node -c public/js/data/routes-gen5.js && node -c public/js/data/radar-datapack.js && node -c public/js/data/species-quetzal.js && node -c public/js/data/firered-map-items.js && node -c public/js/emulator/mgba-bridge.js && node -c public/js/emulator/soulinker-net-bridge.js && node -c public/js/emulator/bps-patcher.js && node -c public/js/emulator/link-cable-sync.js && node -c public/js/emulator/link4-audio-worklet.js && node -c public/js/emulator/link4-protocol.js && node -c public/js/emulator/link4-host.js && node -c public/js/emulator/link4-guest.js && node -c public/js/emulator/nds-bridge.js && node -c public/js/emulator/touch-gamepad.js && node -c public/js/emulator/gamepad-controller.js && node -c public/js/emulator/display-shader.js && node -c public/js/emulator/rom-randomizer.js && node -c public/js/emulator/double-battle-patcher.js && node -c public/js/emulator/gen3-coop-battle.js && node -c public/js/emulator/gen3-memory.js && node -c public/js/emulator/gen3-rom-parser.js && node -c public/js/emulator/gen3-world-extractor.js && node -c public/js/emulator/gen5-memory.js && node -c public/js/emulator/coop-overlay.js && node -c public/js/net/socket-client.js && node -c public/mobile/mobile.js && node -c public/sw.js",
+    "test": "node --test --test-concurrency=1 scripts/gen3-memory.test.mjs test/*.test.js test/*.test.mjs",
     "start": "node --max-old-space-size=256 server.js",
     "dev": "node --watch server.js"
   },

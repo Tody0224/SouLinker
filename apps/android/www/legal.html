@@ -1,0 +1,107 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <title>Licenças &amp; Aviso Legal — SouLinker</title>
+  <meta name="description" content="Aviso legal, política BYO-ROM e licenças de software de código aberto utilizadas no SouLinker." />
+  <meta name="theme-color" content="#080A0E" />
+  <link rel="icon" type="image/png" href="./assets/soulinker-icon.png" />
+  <link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+  <link rel="manifest" href="/manifest.webmanifest" />
+  <link rel="stylesheet" href="./css/portal.css" />
+</head>
+<body class="portal-body">
+  <header class="portal-header">
+    <div class="portal-container header-inner">
+      <a href="/" class="portal-brand" aria-label="SouLinker início">
+        <img src="./assets/soulinker-icon.png" alt="SouLinker" width="32" height="32" />
+        <span>SouLinker</span>
+      </a>
+      <nav class="portal-nav" aria-label="Navegação principal">
+        <a href="/">Início</a>
+        <a href="/play">Emulador PC</a>
+        <a href="/mobile">App Mobile</a>
+        <a href="./privacy.html">Privacidade</a>
+      </nav>
+      <a href="/play" class="portal-btn portal-btn-primary">Abrir Emulador</a>
+    </div>
+  </header>
+
+  <main class="portal-container legal-main">
+    <article class="legal-doc">
+      <p class="legal-eyebrow">Propriedade Intelectual &amp; Open Source</p>
+      <h1>Aviso Legal e Licenças</h1>
+      <p class="legal-updated">Última atualização: Janeiro de 2026</p>
+
+      <section>
+        <h2>1. Sem ROMs, Sem BIOS e Sem Conteúdo de Terceiros</h2>
+        <p>
+          O <strong>SouLinker</strong> é um ambiente independente de emulação e sincronização cooperativa desenvolvido em código limpo
+          (<em>clean-room</em>). Este software <strong>não inclui, não hospeda, não distribui e não fornece links</strong> para
+          arquivos de ROM, BIOS, jogos comerciais, artes, sprites, músicas ou patches derivados de obras protegidas por direitos autorais.
+        </p>
+        <p>
+          O usuário é integralmente responsável por utilizar apenas backups legítimos de mídias que possui legalmente, jogos homebrew ou
+          arquivos de código aberto, bem como patches (<code>.bps</code> / <code>.ips</code>)
+          fornecidos localmente por sua própria conta.
+        </p>
+      </section>
+
+      <section>
+        <h2>2. Independência de Marcas</h2>
+        <p>
+          O SouLinker não é afiliado, endossado, patrocinado ou licenciado por nenhum fabricante de consoles portáteis ou detentor de
+          franquias de jogos. Quaisquer nomes de formatos de arquivo técnicos (como <code>.gba</code>, <code>.nds</code>,
+          <code>.sav</code>, <code>.bps</code> e <code>.ips</code>) são mencionados exclusivamente para indicar compatibilidade técnica
+          de entrada fornecida pelo usuário.
+        </p>
+      </section>
+
+      <section>
+        <h2>3. Licenças de Código Aberto</h2>
+        <div class="license-grid">
+          <div class="license-card">
+            <h3>mGBA (núcleo WASM 32-bit)</h3>
+            <p class="license-tag">Mozilla Public License 2.0 (MPL-2.0)</p>
+            <p>Núcleo de emulação portátil 32-bit compilado em WebAssembly para execução local no navegador e WebView.</p>
+          </div>
+          <div class="license-card">
+            <h3>DeSmuME / Desmond (núcleo WASM Tela Dupla)</h3>
+            <p class="license-tag">GNU General Public License v2.0 (GPL-2.0)</p>
+            <p>Núcleo de emulação de portátil de tela dupla executado localmente em WebAssembly.</p>
+          </div>
+          <div class="license-card">
+            <h3>Capacitor</h3>
+            <p class="license-tag">MIT License</p>
+            <p>Camada nativa utilizada no empacotamento do aplicativo Android independente para a Google Play Store.</p>
+          </div>
+          <div class="license-card">
+            <h3>ws (WebSocket para Node.js)</h3>
+            <p class="license-tag">MIT License</p>
+            <p>Biblioteca de transporte em tempo real utilizada para sincronização de salas cooperativas e Cabo Link virtual.</p>
+          </div>
+          <div class="license-card">
+            <h3>Fontes Tipográficas</h3>
+            <p class="license-tag">SIL Open Font License 1.1 (OFL-1.1)</p>
+            <p>Chakra Petch, Plus Jakarta Sans e JetBrains Mono hospedadas localmente sem dependência de CDNs externas.</p>
+          </div>
+        </div>
+      </section>
+    </article>
+  </main>
+
+  <footer class="portal-footer">
+    <div class="portal-container footer-inner">
+      <span>SouLinker — Emulador Co-op de Portáteis</span>
+      <div class="footer-links">
+        <a href="/">Início</a>
+        <a href="/play">Emulador PC</a>
+        <a href="/mobile">App Mobile</a>
+        <a href="./privacy.html">Política de Privacidade</a>
+      </div>
+    </div>
+  </footer>
+  <script type="module" src="./js/utils/pwa-client.js"></script>
+</body>
+</html>

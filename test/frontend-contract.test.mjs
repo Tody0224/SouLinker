@@ -15,7 +15,7 @@ const { createRepository } = require('../db.js');
 const ROOT = path.resolve(path.dirname(new URL(import.meta.url).pathname), '..');
 
 test('HTML contract preserves all GBA, Nintendo DS, Lobby, and Mobile MyBoy! controls with zero Sandbox remnants and zero external CDN scripts', () => {
-  const html = fs.readFileSync(path.join(ROOT, 'public', 'index.html'), 'utf8');
+  const html = fs.readFileSync(path.join(ROOT, 'public', 'play.html'), 'utf8');
   const appJs = fs.readFileSync(path.join(ROOT, 'public', 'js', 'app.js'), 'utf8');
   const serverJs = fs.readFileSync(path.join(ROOT, 'server.js'), 'utf8');
 

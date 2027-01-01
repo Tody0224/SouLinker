@@ -475,22 +475,8 @@ test('Dual mgba-net.wasm NPC Battles: Solo stays 1v1, Oak Lab Rival & 1-mon rout
   }
 });
 
-test('SouLinker battle C rules: real WaitOpen packet size, contiguous swap tracking, and restore logic', () => {
-  // Sanity check ring buffer constants match compiled header
+test('SouLinker SLNET clean-room invariants: ring buffer constants intact and decomp fork removed', () => {
   assert.equal(SLNET_RING_SIZE, 1024);
   assert.equal(SLNET_RING_MASK, 1023);
-
-  const src = fs.readFileSync(path.resolve('tools/pokefirered-coop/src/soulinker_battle.c'), 'utf8');
-  const patch = fs.readFileSync(path.resolve('tools/pokefirered-coop/pokefirered-hooks.patch'), 'utf8');
-
-  // Ensure key safety invariants stay enforced in repo source
-  assert.ok(src.includes('sMergedSlotOwner'), 'Must track merged party owner per slot');
-  assert.ok(src.includes('SouLinker_OnSwapPartySlots'), 'Must update owner map on swaps');
-  assert.ok(src.includes('SouLinker_PickThematicPartnerSpecies'), 'Must expand 1-mon trainers thematically');
-  assert.ok(src.includes('OT_ID_PRESET'), 'Must generate partner mon deterministically without perturbing gRngValue');
-  assert.ok(src.includes('TRAINER_RIVAL_OAKS_LAB_SQUIRTLE'), 'Must handle Oak Lab Rival explicitly');
-  assert.ok(!src.includes('gBattleTypeFlags & (BATTLE_TYPE_FIRST_BATTLE'), 'Must NOT block Oak Lab Rival from Co-op 2v2');
-  assert.ok(patch.includes('SouLinker_GetPartySlotOwner'), 'SetBattlePartyIds and TrySwitchInPokemon must use owner lookup');
-  assert.ok(patch.includes('SouLinker_HandlePartnerDisconnectInBattle'), 'Wait callbacks must recover if partner disconnects');
-  assert.ok(patch.includes('if (SouLinker_TryStartTrainerWaitMenu())\n+    {\n+        ScriptContext_Stop();'), 'Must stop ScriptContext while Co-op wait menu is open');
+  assert.equal(fs.existsSync(path.resolve('tools/pokefirered-coop')), false);
 });
